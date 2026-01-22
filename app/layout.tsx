@@ -1,5 +1,4 @@
 import "./globals.css";
-import Providers from "./providers";
 
 export default function RootLayout({
   children,
@@ -7,10 +6,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="id" suppressHydrationWarning>
-      <body>
-        <Providers>{children}</Providers>
-      </body>
+    <html
+      lang="id"
+      className="dark"
+      style={{ colorScheme: "dark" }}
+      suppressHydrationWarning
+    >
+      <body>{children}</body>
     </html>
   );
 }

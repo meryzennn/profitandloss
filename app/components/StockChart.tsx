@@ -1,159 +1,115 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef } from "react";
-import * as LW from "lightweight-charts";
+import React, { useEffect, useMemo, useRef, useId } from "react";
 
-export type Candle = {
-  time: number; // unix seconds
-  open: number;
-  high: number;
-  low: number;
-  close: number;
-  volume: number;
-};
+declare global {
+  interface Window {
+    TradingView?: any;
+    __TV_SCRIPT_PROMISE__?: Promise<void>;
+  }
+}
+
+type TVInterval = "1" | "5" | "15" | "60" | "D" | "W" | "M";
 
 export default function StockChart({
-  candles,
-  loading,
+  tvSymbol,
+  interval,
+  theme,
+  resetKey,
 }: {
-  candles: Candle[];
-  loading?: boolean;
+  tvSymbol: string; // IDX:BBCA, IDX:COMPOSITE
+  interval: TVInterval;
+  theme: "light" | "dark";
+  resetKey: number;
 }) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const chartRef = useRef<any>(null);
-  const candleSeriesRef = useRef<any>(null);
-  const volumeSeriesRef = useRef<any>(null);
+  const reactId = useId(); // ✅ stable between server & client
+  const containerId = useMemo(() => {
+    // useId biasanya ada ":" -> bersihin biar valid id
+    const clean = reactId.replace(/[^a-zA-Z0-9_-]/g, "");
+    return `tv_${clean}`;
+  }, [reactId]);
 
-  const candleData = useMemo(
-    () =>
-      candles.map((c) => ({
-        time: c.time as any,
-        open: c.open,
-        high: c.high,
-        low: c.low,
-        close: c.close,
-      })),
-    [candles]
-  );
+  const widgetRef = useRef<any>(null);
 
-  const volData = useMemo(
-    () =>
-      candles.map((c, idx) => {
-        const prev = idx > 0 ? candles[idx - 1].close : c.open;
-        const up = c.close >= prev;
-        return {
-          time: c.time as any,
-          value: c.volume ?? 0,
-          color: up ? "rgba(16,185,129,0.35)" : "rgba(244,63,94,0.35)",
-        };
-      }),
-    [candles]
-  );
+  const loadScript = () => {
+    if (window.__TV_SCRIPT_PROMISE__) return window.__TV_SCRIPT_PROMISE__;
+    window.__TV_SCRIPT_PROMISE__ = new Promise<void>((resolve) => {
+      if (window.TradingView) return resolve();
+      const s = document.createElement("script");
+      s.src = "https://s3.tradingview.com/tv.js";
+      s.async = true;
+      s.onload = () => resolve();
+      document.head.appendChild(s);
+    });
+    return window.__TV_SCRIPT_PROMISE__;
+  };
 
   useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
+    let alive = true;
 
-    const chart: any = LW.createChart(el, {
-      width: el.clientWidth,
-      height: 360,
-      layout: { background: { color: "transparent" }, textColor: "#a3a3a3" },
-      grid: {
-        vertLines: { color: "rgba(0,0,0,0.06)" },
-        horzLines: { color: "rgba(0,0,0,0.06)" },
-      },
-      rightPriceScale: { borderColor: "rgba(0,0,0,0.08)" },
-      timeScale: { borderColor: "rgba(0,0,0,0.08)" },
-    });
+    const mount = async () => {
+      await loadScript();
+      if (!alive || !window.TradingView) return;
 
-    // candlestick series
-    let cs: any = null;
-    if (typeof chart.addCandlestickSeries === "function") {
-      cs = chart.addCandlestickSeries({
-        upColor: "#10b981",
-        downColor: "#f43f5e",
-        wickUpColor: "#10b981",
-        wickDownColor: "#f43f5e",
-        borderVisible: false,
+      // cleanup old widget
+      try {
+        widgetRef.current?.remove?.();
+      } catch {}
+      widgetRef.current = null;
+
+      const el = document.getElementById(containerId);
+      if (!el) return;
+      el.innerHTML = "";
+
+      widgetRef.current = new window.TradingView.widget({
+        autosize: true,
+        symbol: tvSymbol,
+        interval,
+        timezone: "Asia/Jakarta",
+        locale: "id",
+        theme: theme === "dark" ? "dark" : "light",
+        style: "1",
+        container_id: containerId,
+
+        allow_symbol_change: false,
+        withdateranges: true,
+        hide_top_toolbar: true,
+        hide_side_toolbar: true,
+        hide_legend: true,
+        hide_volume: true,
+        details: false,
+        calendar: false,
+
+        enable_publishing: false,
+        save_image: false,
+
+        // optional: ilangin beberapa UI noisy
+        disabled_features: [
+          "header_symbol_search",
+          "symbol_search_hot_key",
+          "header_compare",
+          "header_screenshot",
+          "header_fullscreen_button",
+          "header_settings",
+          "use_localstorage_for_settings",
+        ],
       });
-    } else if (
-      typeof chart.addSeries === "function" &&
-      (LW as any).CandlestickSeries
-    ) {
-      cs = chart.addSeries((LW as any).CandlestickSeries, {
-        upColor: "#10b981",
-        downColor: "#f43f5e",
-        wickUpColor: "#10b981",
-        wickDownColor: "#f43f5e",
-        borderVisible: false,
-      });
-    } else if (typeof chart.addBarSeries === "function") {
-      cs = chart.addBarSeries();
-    }
+    };
 
-    // volume series
-    let vs: any = null;
-    if (typeof chart.addHistogramSeries === "function") {
-      vs = chart.addHistogramSeries({
-        priceFormat: { type: "volume" },
-        priceScaleId: "",
-      });
-    } else if (
-      typeof chart.addSeries === "function" &&
-      (LW as any).HistogramSeries
-    ) {
-      vs = chart.addSeries((LW as any).HistogramSeries, {
-        priceFormat: { type: "volume" },
-        priceScaleId: "",
-      });
-    }
-
-    if (vs?.priceScale) {
-      vs.priceScale().applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
-    }
-
-    chartRef.current = chart;
-    candleSeriesRef.current = cs;
-    volumeSeriesRef.current = vs;
-
-    const ro = new ResizeObserver(() =>
-      chart.applyOptions({ width: el.clientWidth })
-    );
-    ro.observe(el);
+    mount();
 
     return () => {
-      ro.disconnect();
-      chart.remove();
-      chartRef.current = null;
-      candleSeriesRef.current = null;
-      volumeSeriesRef.current = null;
+      alive = false;
+      try {
+        widgetRef.current?.remove?.();
+      } catch {}
+      widgetRef.current = null;
     };
-  }, []);
-
-  useEffect(() => {
-    const chart = chartRef.current;
-    const cs = candleSeriesRef.current;
-    const vs = volumeSeriesRef.current;
-    if (!chart || !cs) return;
-
-    cs.setData(candleData);
-    if (vs) vs.setData(volData);
-    chart.timeScale?.fitContent?.();
-  }, [candleData, volData]);
+  }, [tvSymbol, interval, theme, resetKey, containerId]);
 
   return (
-    <div className="rounded-2xl border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
-      {loading ? (
-        <div className="h-[360px] w-full animate-pulse rounded-xl bg-neutral-100 dark:bg-neutral-800" />
-      ) : (
-        <div ref={containerRef} className="w-full" />
-      )}
-
-      {!loading && candles.length === 0 && (
-        <div className="px-2 pb-2 pt-2 text-sm text-neutral-500 dark:text-neutral-400">
-          Belum ada data chart. Pilih saham dulu.
-        </div>
-      )}
+    <div className="h-[420px] w-full overflow-hidden rounded-2xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950">
+      <div id={containerId} className="h-full w-full" />
     </div>
   );
 }
