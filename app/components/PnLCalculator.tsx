@@ -4,7 +4,7 @@ import React, { useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { formatIDR, formatNumber, parseFlexibleNumber } from "@/lib/number";
+import { formatIDR, formatNumber, parseFlexibleNumber } from "@/app/lib/number";
 
 type Props = {
   currentPrice?: number;

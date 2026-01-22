@@ -11,22 +11,7 @@ body {
   @apply bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-50;
 }
 
-/* dropdown / card enter */
-@keyframes fadeUp {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-.animate-fade-up {
-  animation: fadeUp 180ms ease-out;
-}
-
-/* shimmer loading */
+/* shimmer */
 .shimmer {
   position: relative;
   overflow: hidden;
@@ -63,51 +48,17 @@ body {
   }
 }
 
-/* ===== Running text ticker ===== */
-@keyframes tickerMove {
-  0% {
-    transform: translateX(0);
+/* dropdown fade */
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
   }
-  100% {
-    transform: translateX(-50%);
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
-
-.ticker {
-  overflow: hidden;
-  position: relative;
-}
-
-.ticker__fade {
-  -webkit-mask-image: linear-gradient(
-    to right,
-    transparent,
-    black 8%,
-    black 92%,
-    transparent
-  );
-  mask-image: linear-gradient(
-    to right,
-    transparent,
-    black 8%,
-    black 92%,
-    transparent
-  );
-}
-
-.ticker__track {
-  display: inline-flex;
-  width: max-content;
-  will-change: transform;
-  animation: tickerMove 30s linear infinite;
-}
-
-.ticker:hover .ticker__track {
-  animation-play-state: paused;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ticker__track {
-    animation: none;
-  }
+.animate-fade-up {
+  animation: fadeUp 180ms ease-out;
 }

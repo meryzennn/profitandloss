@@ -6,7 +6,7 @@ import StockChart, { type Candle } from "./StockChart";
 import PnLCalculator from "./PnLCalculator";
 import ThemeToggle from "./ThemeToggle";
 import MarketTicker from "./MarketTicker";
-import { formatNumber } from "../../lib/number";
+import { formatNumber } from "../lib/number";
 
 type StockItem = { symbol: string; name: string; exch: string };
 
@@ -249,14 +249,32 @@ export default function PnLDashboard() {
   const changeBg = isUp ? "bg-emerald-500/10" : "bg-rose-500/10";
 
   const newsKey = useMemo(() => {
-    if (!selected)
-      return `/api/news?q=${encodeURIComponent("saham indonesia bursa idx")}`;
-    if (selected.symbol === "^JKSE")
-      return `/api/news?q=${encodeURIComponent("IHSG IDX saham indonesia")}`;
-    const base = selected.symbol.replace(".JK", "");
-    return `/api/news?symbol=${encodeURIComponent(
-      selected.symbol
-    )}&name=${encodeURIComponent(selected.name)}&q=${encodeURIComponent(base)}`;
+    // default: general + IPO biar update IPO terbaru juga
+    if (!selected) {
+      const q = `saham indonesia bursa idx (IPO OR pencatatan OR listing OR emiten)`;
+      return `/api/news?q=${encodeURIComponent(q)}`;
+    }
+
+    if (selected.symbol === "^JKSE") {
+      const q = `IHSG OR "IDX Composite" saham (IPO OR emiten OR bursa)`;
+      return `/api/news?q=${encodeURIComponent(q)}`;
+    }
+
+    const ticker = selected.symbol.replace(".JK", "");
+    const cleanName = selected.name
+      .replace(/\bTbk\.?\b/gi, "")
+      .replace(/\bPT\b/gi, "")
+      .trim();
+
+    // base query: ticker + company name + saham + IDX
+    let q = `"${ticker}" saham "${cleanName}" (IDX OR bursa OR emiten)`;
+
+    // khusus ticker yang ambigu (BUMI = earth)
+    if (ticker.toUpperCase() === "BUMI") {
+      q += " -planet -matahari -sun -earth -astronomi -galaksi -tabrakan";
+    }
+
+    return `/api/news?q=${encodeURIComponent(q)}`;
   }, [selected]);
 
   const { data: newsData, isLoading: newsLoading } = useSWR<{
