@@ -1,7 +1,6 @@
 "use client";
 
-import React, { useEffect, useId, useRef, useState } from "react";
-import Script from "next/script";
+import React, { useEffect, useId, useMemo, useRef } from "react";
 
 declare global {
   interface Window {
@@ -10,97 +9,118 @@ declare global {
 }
 
 type Props = {
-  tvSymbol: string; // "IDX:BBCA" / "IDX:COMPOSITE"
-  interval: "D" | "W" | "M";
-  theme: "light" | "dark";
-  resetKey: number;
+  tvSymbol: string;
+  interval?: string; // "D", "W", "1", "60", etc
+  theme?: "dark" | "light";
+  /** ✅ boleh string/number, biar bisa pakai selected.symbol */
+  resetKey?: string | number;
 };
+
+let tvScriptLoading: Promise<void> | null = null;
+
+function loadTradingViewScript() {
+  if (typeof window === "undefined") return Promise.resolve();
+  if (window.TradingView?.widget) return Promise.resolve();
+
+  if (!tvScriptLoading) {
+    tvScriptLoading = new Promise<void>((resolve, reject) => {
+      const existing = document.querySelector<HTMLScriptElement>(
+        'script[data-tv="true"]'
+      );
+      if (existing) {
+        existing.addEventListener("load", () => resolve());
+        existing.addEventListener("error", () =>
+          reject(new Error("Failed to load tv.js"))
+        );
+        return;
+      }
+
+      const s = document.createElement("script");
+      s.src = "https://s3.tradingview.com/tv.js";
+      s.async = true;
+      s.dataset.tv = "true";
+      s.onload = () => resolve();
+      s.onerror = () => reject(new Error("Failed to load tv.js"));
+      document.head.appendChild(s);
+    });
+  }
+
+  return tvScriptLoading;
+}
 
 export default function StockChartTV({
   tvSymbol,
-  interval,
-  theme,
+  interval = "D",
+  theme = "dark",
   resetKey,
 }: Props) {
-  const rid = useId();
-  const containerId = `tv_${rid.replace(/:/g, "_")}`;
-  const mounted = useRef(false);
-  const [scriptReady, setScriptReady] = useState(false);
+  const reactId = useId(); // ✅ stabil SSR/CSR
+  const containerId = useMemo(
+    () => `tv_${reactId.replace(/:/g, "_")}`,
+    [reactId]
+  );
+
+  const widgetRef = useRef<any>(null);
 
   useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    const el = document.getElementById(containerId);
-    if (el) el.innerHTML = "";
-
     let cancelled = false;
 
-    const init = () => {
+    async function init() {
+      await loadTradingViewScript();
       if (cancelled) return;
-      if (!window.TradingView) return;
 
-      // clear container
-      const c = document.getElementById(containerId);
-      if (c) c.innerHTML = "";
+      // cleanup lama
+      try {
+        widgetRef.current?.remove?.();
+      } catch {}
+      widgetRef.current = null;
 
-      new window.TradingView.widget({
+      const el = document.getElementById(containerId);
+      if (!el) return;
+      el.innerHTML = "";
+
+      // init widget baru
+      // Docs: https://www.tradingview.com/widget/advanced-chart/
+      widgetRef.current = new window.TradingView.widget({
+        container_id: containerId,
         autosize: true,
         symbol: tvSymbol,
         interval,
         timezone: "Asia/Jakarta",
-        theme: theme === "dark" ? "dark" : "light",
-        style: "1",
         locale: "id",
-        enable_publishing: false,
-        allow_symbol_change: false,
-        hide_top_toolbar: true,
+        theme,
+        style: "1",
+        hide_top_toolbar: false,
         hide_side_toolbar: true,
+        allow_symbol_change: false,
+        save_image: false,
         withdateranges: true,
         details: false,
         hotlist: false,
         calendar: false,
-        save_image: false,
-        container_id: containerId,
+        show_popup_button: false,
+        studies: [],
       });
-    };
-
-    const t = window.setInterval(() => {
-      if (window.TradingView) {
-        window.clearInterval(t);
-        init();
-      }
-    }, 200);
+    }
 
     init();
 
     return () => {
       cancelled = true;
-      window.clearInterval(t);
-      const el2 = document.getElementById(containerId);
-      if (el2) el2.innerHTML = "";
+      try {
+        widgetRef.current?.remove?.();
+      } catch {}
+      widgetRef.current = null;
+
+      const el = document.getElementById(containerId);
+      if (el) el.innerHTML = "";
     };
+    // ✅ resetKey boleh string/number, jadi aman
   }, [containerId, tvSymbol, interval, theme, resetKey]);
 
   return (
-    <div className="relative h-[420px] w-full overflow-hidden rounded-2xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950">
-      <Script
-        src="https://s3.tradingview.com/tv.js"
-        strategy="afterInteractive"
-        onLoad={() => {
-          if (mounted.current) setScriptReady(true);
-        }}
-      />
+    <div className="h-[420px] w-full overflow-hidden rounded-2xl border border-neutral-800 bg-neutral-950">
       <div id={containerId} className="h-full w-full" />
-      {!scriptReady ? (
-        <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black/10 text-sm text-neutral-700 dark:bg-black/20 dark:text-neutral-200">
-          Loading TradingView...
-        </div>
-      ) : null}
     </div>
   );
 }
