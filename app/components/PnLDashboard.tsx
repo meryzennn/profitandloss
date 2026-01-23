@@ -163,7 +163,6 @@ export default function PnLDashboard() {
   const [chartReset, setChartReset] = useState(0);
   useEffect(() => {
     setChartReset((x) => x + 1);
-    // scroll dikit biar enak di mobile
     window.requestAnimationFrame(() =>
       window.scrollTo({ top: 0, behavior: "smooth" })
     );
@@ -263,7 +262,6 @@ export default function PnLDashboard() {
     []
   );
 
-  // ✅ Search API dipakai kalau >=2 huruf, biar BB langsung keluar
   const searchKey = useMemo(() => {
     const q = debouncedQuery.trim();
     if (!q) return null;
@@ -275,12 +273,10 @@ export default function PnLDashboard() {
     quotes: { symbol: string; name: string; exch: string }[];
   }>(searchKey, fetcher, { revalidateOnFocus: false });
 
-  // suggestions = popular filter + hasil API (kalau ada)
   const suggestions: StockItem[] = useMemo(() => {
     const qRaw = debouncedQuery.trim();
     const q = qRaw.toLowerCase();
 
-    // always allow quick suggestions from popular (prefix)
     const pop = popular.filter((it) => {
       const a = it.display.toLowerCase();
       const b = it.name.toLowerCase();
@@ -298,18 +294,16 @@ export default function PnLDashboard() {
 
     const wantsIhsg =
       q.includes("ihsg") || q.includes("jkse") || q.includes("idx composite");
+
     const merged = new Map<string, StockItem>();
     if (wantsIhsg) merged.set(IHSG_ITEM.symbol, IHSG_ITEM);
-
     for (const it of pop) merged.set(it.symbol, it);
     for (const it of api) merged.set(it.symbol, it);
 
-    // kalau query pendek, jangan “kosong”
     const list = Array.from(merged.values());
     return (qRaw ? list : popular).slice(0, 14);
   }, [debouncedQuery, searchData, popular]);
 
-  // history chart (1mo)
   const chartKey = useMemo(
     () =>
       `/api/yahoo/chart?symbol=${encodeURIComponent(
@@ -327,7 +321,6 @@ export default function PnLDashboard() {
   const candles = chartData?.candles ?? [];
   const lastClose = chartData?.lastClose ?? null;
 
-  // quote realtime-ish (5 detik)
   const quoteKey = useMemo(
     () => `/api/yahoo/quote?symbol=${encodeURIComponent(selected.symbol)}`,
     [selected.symbol]
@@ -351,7 +344,6 @@ export default function PnLDashboard() {
     },
   });
 
-  // beat timer (tetep “beat” walau data sama)
   useEffect(() => {
     const t = setInterval(() => {
       if (!quoteData) return;
@@ -374,7 +366,6 @@ export default function PnLDashboard() {
     [selected.symbol]
   );
 
-  // NEWS refresh tiap 60 detik, tetap urut terbaru dari server
   const newsKey = useMemo(() => {
     const q =
       selected.symbol === "^JKSE"
@@ -420,22 +411,25 @@ export default function PnLDashboard() {
 
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-[radial-gradient(ellipse_at_top,rgba(56,189,248,0.10),transparent_55%)]">
-      {/* ticker mentok layar */}
       <MarketTicker />
 
-      <main className="mx-auto w-full max-w-[1600px] px-3 sm:px-6 lg:px-10 py-6">
-        <div className="mb-5">
-          <h1 className="text-2xl font-semibold tracking-tight text-neutral-50">
-            IDX Chart • PNL • News
-          </h1>
-          <p className="mt-2 text-sm text-neutral-400">
-            Chart di atas, stats di bawah chart, kalkulator di bawahnya, news
-            paling bawah.
+      {/* pb-28 biar nggak ketutup cookie banner */}
+      <main className="mx-auto w-full max-w-[1600px] px-3 sm:px-6 lg:px-10 py-6 pb-28">
+        <div className="mb-5 zen-hero">
+          <div className="inline-flex items-center gap-2">
+            <h1 className="zen-title text-2xl sm:text-3xl font-semibold tracking-tight">
+              ZenDash
+            </h1>
+          </div>
+
+          <p className="zen-subtitle mt-2 text-sm sm:text-base text-neutral-400">
+            Chart • Kalkulator PnL • News
           </p>
+
+          <div className="zen-underline mt-3" aria-hidden />
         </div>
 
         <section className="rounded-2xl border border-neutral-800 bg-neutral-900/60 p-4 sm:p-5 shadow-sm backdrop-blur">
-          {/* SEARCH */}
           <div ref={searchWrapRef}>
             <label className="text-sm font-medium text-neutral-200">
               Cari saham IDX
@@ -458,7 +452,6 @@ export default function PnLDashboard() {
                   onFocus={() => setOpenSuggest(true)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
-                      // pilih kandidat pertama yang paling relevan
                       if (suggestions.length) selectItem(suggestions[0]);
                     }
                     if (e.key === "Escape") setOpenSuggest(false);
@@ -556,7 +549,6 @@ export default function PnLDashboard() {
             )}
           </div>
 
-          {/* CHART FULL WIDTH */}
           <div className="mt-5">
             <StockChartTV
               tvSymbol={tvSymbol}
@@ -566,7 +558,6 @@ export default function PnLDashboard() {
             />
           </div>
 
-          {/* STATS BELOW CHART */}
           <div className="mt-4">
             <StockKeyStats
               selected={selected}
@@ -580,7 +571,6 @@ export default function PnLDashboard() {
           </div>
         </section>
 
-        {/* PNL */}
         <div className="mt-6">
           <PnLCalculator
             currentPrice={quoteData?.price ?? lastClose ?? undefined}
@@ -588,7 +578,6 @@ export default function PnLDashboard() {
           />
         </div>
 
-        {/* NEWS */}
         <section className="mt-6 rounded-2xl border border-neutral-800 bg-neutral-900/60 p-4 sm:p-5 shadow-sm backdrop-blur">
           <div className="mb-3 flex items-center justify-between">
             <div>
@@ -684,26 +673,6 @@ export default function PnLDashboard() {
             </div>
           )}
         </section>
-
-        {/* FOOTER */}
-        <footer className="mt-10 rounded-2xl border border-neutral-800 bg-neutral-950/40 p-4 text-xs text-neutral-400">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              Built by{" "}
-              <a
-                href="https://0x5zen.vercel.app/"
-                target="_blank"
-                rel="noreferrer"
-                className="text-sky-300 hover:underline"
-              >
-                0x5zen
-              </a>
-            </div>
-            <div className="text-neutral-500">
-              Not financial advice • web biasa buat lihat chart & info
-            </div>
-          </div>
-        </footer>
       </main>
     </div>
   );

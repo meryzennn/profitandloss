@@ -141,3 +141,121 @@
     }
   }
 }
+
+/* ===== ZenDash header animation (clean) ===== */
+.zen-hero {
+  position: relative;
+}
+
+.zen-title {
+  /* gradient shine */
+  background: linear-gradient(
+    90deg,
+    #e5e7eb 0%,
+    #7dd3fc 35%,
+    #a78bfa 60%,
+    #e5e7eb 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+
+  animation: zenIn 520ms ease-out both, zenShine 3.6s ease-in-out infinite;
+}
+
+.zen-subtitle {
+  opacity: 0;
+  transform: translateY(6px);
+  animation: zenIn 520ms ease-out both;
+  animation-delay: 120ms;
+}
+
+.zen-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.9);
+  box-shadow: 0 0 0 0 rgba(56, 189, 248, 0);
+  animation: zenDot 2.2s ease-in-out infinite;
+}
+
+.zen-underline {
+  height: 1px;
+  width: 180px;
+  max-width: 60vw;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(56, 189, 248, 0.65),
+    rgba(167, 139, 250, 0.55),
+    transparent
+  );
+  background-size: 200% 100%;
+  opacity: 0;
+  transform: translateY(6px);
+  animation: zenIn 520ms ease-out both, zenLine 2.8s ease-in-out infinite;
+  animation-delay: 180ms;
+}
+
+@keyframes zenIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes zenShine {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes zenLine {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes zenDot {
+  0%,
+  100% {
+    transform: translateY(0);
+    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0);
+    opacity: 0.9;
+  }
+  50% {
+    transform: translateY(-1px);
+    box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.1);
+    opacity: 1;
+  }
+}
+
+/* Respect reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .zen-title,
+  .zen-subtitle,
+  .zen-dot,
+  .zen-underline {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+}
