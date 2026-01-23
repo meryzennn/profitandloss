@@ -533,7 +533,7 @@ export default function PnLDashboard() {
             </div>
 
             <div className="mt-2 text-xs text-neutral-500">
-              {selected.display} — {selected.name} • update:{" "}
+              {selected.display} • {selected.name} • update:{" "}
               {updateAt
                 ? formatJakarta(updateAt)
                 : quoteLoading || chartLoading
