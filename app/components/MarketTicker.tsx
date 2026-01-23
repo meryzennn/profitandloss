@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import useSWR from "swr";
 import { formatNumber } from "@/app/lib/number";
 
@@ -17,24 +17,45 @@ const fetcher = async (url: string) => {
   return res.json();
 };
 
-function Pill({ it }: { it: Item }) {
-  const pct = it.changePct;
+const STORAGE_KEY = "ZenPnL:ticker:lastGood";
 
-  const up = (pct ?? 0) >= 0;
-  const color =
-    pct == null
-      ? "text-neutral-300"
-      : up
-      ? "text-emerald-300"
-      : "text-rose-300";
-  const bg =
-    pct == null
-      ? "bg-neutral-900/40"
-      : up
-      ? "bg-emerald-500/10"
-      : "bg-rose-500/10";
+function getCached(): Item[] | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || !parsed.length) return null;
+    return parsed as Item[];
+  } catch {
+    return null;
+  }
+}
 
-  const arrow = pct == null ? "•" : pct === 0 ? "•" : up ? "▲" : "▼";
+function saveCached(items: Item[]) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+  } catch {}
+}
+
+function Pill({ it, loading }: { it: Item; loading: boolean }) {
+  if (loading) {
+    return (
+      <div
+        className="flex items-center gap-2 rounded-full border border-neutral-800 bg-neutral-900/40 px-3 py-1 text-xs"
+        style={{ flex: "0 0 auto" }}
+      >
+        <span className="h-3 w-10 animate-pulse rounded bg-neutral-800/70" />
+        <span className="h-3 w-14 animate-pulse rounded bg-neutral-800/70" />
+        <span className="h-3 w-12 animate-pulse rounded bg-neutral-800/70" />
+      </div>
+    );
+  }
+
+  const pct = it.changePct ?? 0;
+  const up = pct >= 0;
+  const color = up ? "text-emerald-300" : "text-rose-300";
+  const bg = up ? "bg-emerald-500/10" : "bg-rose-500/10";
 
   return (
     <div
@@ -42,53 +63,71 @@ function Pill({ it }: { it: Item }) {
       style={{ flex: "0 0 auto" }}
     >
       <span className="font-semibold text-neutral-100">{it.display}</span>
-
       <span className="text-neutral-300 tabular-nums">
         {it.price != null
           ? formatNumber(it.price, it.display === "IHSG" ? 2 : 0)
           : "--"}
       </span>
-
       <span className={`font-semibold tabular-nums ${color}`}>
-        {arrow} {pct == null ? "--" : `${formatNumber(Math.abs(pct), 2)}%`}
+        {pct === 0 ? "•" : up ? "▲" : "▼"} {formatNumber(Math.abs(pct), 2)}%
       </span>
     </div>
   );
 }
 
 export default function MarketTicker() {
+  // ✅ instant render: pake cached dulu kalau ada
+  const [seed] = useState<Item[] | null>(() => getCached());
+
   const { data } = useSWR<{ asOf: number; items: Item[] }>(
     "/api/yahoo/ticker",
     fetcher,
     {
-      refreshInterval: 8000, // jangan terlalu agresif biar gak kena limit
+      refreshInterval: 8000,
       dedupingInterval: 3000,
       revalidateOnFocus: true,
       keepPreviousData: true,
+      fallbackData: seed ? { asOf: Date.now(), items: seed } : undefined,
+      onSuccess: (d) => {
+        // simpan kalau ada angka beneran (biar pas refresh langsung berwarna)
+        const ok = (d?.items ?? []).some(
+          (x) => typeof x.price === "number" && typeof x.changePct === "number"
+        );
+        if (ok) saveCached(d.items);
+      },
     }
   );
 
-  // ✅ fallback biar nggak blank
-  const items = (
-    data?.items?.length
-      ? data.items
-      : [
-          { symbol: "^JKSE", display: "IHSG", price: null, changePct: null },
-          { symbol: "BBCA.JK", display: "BBCA", price: null, changePct: null },
-          { symbol: "BBRI.JK", display: "BBRI", price: null, changePct: null },
-          { symbol: "BMRI.JK", display: "BMRI", price: null, changePct: null },
-        ]
-  ) as Item[];
+  const items = (data?.items?.length ? data.items : []) as Item[];
 
-  // duplicate for seamless marquee
+  // ✅ loading kalau belum punya data valid sama sekali
+  const loading =
+    !items.length ||
+    !items.some(
+      (x) => typeof x.price === "number" && typeof x.changePct === "number"
+    );
+
+  // kalau loading dan gak ada cached → bikin skeleton list
+  const renderItems: Item[] = useMemo(() => {
+    if (!loading) return items.slice(0, 14);
+    // skeleton placeholders (display doang biar gak kosong)
+    return [
+      { symbol: "^JKSE", display: "IHSG", price: null, changePct: null },
+      { symbol: "BBCA.JK", display: "BBCA", price: null, changePct: null },
+      { symbol: "BBRI.JK", display: "BBRI", price: null, changePct: null },
+      { symbol: "BMRI.JK", display: "BMRI", price: null, changePct: null },
+      { symbol: "TLKM.JK", display: "TLKM", price: null, changePct: null },
+    ];
+  }, [items, loading]);
+
   const track = useMemo(() => {
-    const base = items.slice(0, 14);
+    const base = renderItems.slice(0, 14);
     return [...base, ...base];
-  }, [items]);
+  }, [renderItems]);
 
   return (
     <div className="relative left-1/2 right-1/2 -mx-[50vw] w-screen overflow-hidden border-y border-neutral-800 bg-neutral-950/60">
-      {/* ✅ CSS embedded: pasti jalan di Vercel */}
+      {/* ✅ CSS embedded biar konsisten local/vercel */}
       <style>{`
         .marquee { overflow: hidden; width: 100%; }
         .marquee__track {
@@ -98,12 +137,12 @@ export default function MarketTicker() {
           align-items: center;
           gap: 10px;
           width: max-content;
-          animation: zendash-marquee 26s linear infinite;
+          animation: ZenPnL-marquee 26s linear infinite;
           will-change: transform;
           padding-left: 12px;
           padding-right: 12px;
         }
-        @keyframes zendash-marquee {
+        @keyframes ZenPnL-marquee {
           0% { transform: translateX(0); }
           100% { transform: translateX(-50%); }
         }
@@ -115,7 +154,11 @@ export default function MarketTicker() {
       <div className="marquee py-2">
         <div className="marquee__track">
           {track.map((it, idx) => (
-            <Pill key={`${it.symbol}_${idx}`} it={it} />
+            <Pill
+              key={`${it.symbol}_${idx}`}
+              it={it}
+              loading={loading && !seed}
+            />
           ))}
         </div>
       </div>

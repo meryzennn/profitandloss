@@ -418,7 +418,7 @@ export default function PnLDashboard() {
         <div className="mb-5 zen-hero">
           <div className="inline-flex items-center gap-2">
             <h1 className="zen-title text-2xl sm:text-3xl font-semibold tracking-tight">
-              ZenDash
+              ZenPnL
             </h1>
           </div>
 
