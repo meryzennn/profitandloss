@@ -5,13 +5,13 @@ import useSWR from "swr";
 import StockChartTV from "./StockChartTV";
 import PnLCalculator from "./PnLCalculator";
 import MarketTicker from "./MarketTicker";
-import { formatNumber, formatIDR } from "@/app/lib/number";
+import StockKeyStats, { QuoteResponse } from "./StockKeyStats";
 
 type StockItem = {
-  symbol: string; // yahoo: "BBCA.JK" / "^JKSE"
+  symbol: string;
   name: string;
   exch: string;
-  display: string; // UI: "BBCA" / "IHSG"
+  display: string;
 };
 
 type Candle = {
@@ -32,12 +32,12 @@ type ChartResponse = {
 
 type NewsItem = {
   title: string;
-  source: string; // Liputan6.com, CNBC Indonesia, ...
-  url: string; // google rss url
-  finalUrl: string; // publisher url
+  source: string;
+  url: string;
+  finalUrl: string;
   publishedAt: number | null;
-  domain: string | null; // liputan6.com
-  favicon: string | null; // /favicon.ico publisher
+  domain: string | null;
+  favicon: string | null;
 };
 
 const fetcher = async (url: string) => {
@@ -74,9 +74,6 @@ function toTvSlug(name: string) {
     .replace(/^-|-$/g, "");
 }
 
-/**
- * Logo kotak (no rounded), no hooks (aman dari bug Turbopack “static flag”)
- */
 function StockLogo({
   display,
   symbol,
@@ -104,9 +101,9 @@ function StockLogo({
     : "";
   const cand2 = `https://s3-symbol-logo.tradingview.com/${slugTicker}--big.svg`;
 
-  // eslint-disable-next-line @next/next/no-img-element
   return (
     <div className="relative grid h-9 w-9 shrink-0 place-items-center overflow-hidden border border-neutral-800 bg-neutral-950/60">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={cand1 || cand2}
         data-fallback={cand1 ? cand2 : ""}
@@ -146,11 +143,6 @@ function formatJakarta(ms: number | null) {
   return dtJakarta.format(new Date(ms));
 }
 
-function fmtSigned(n: number, digits = 2) {
-  const sign = n >= 0 ? "+" : "";
-  return sign + formatNumber(n, digits);
-}
-
 const IHSG_ITEM: StockItem = {
   symbol: "^JKSE",
   name: "IHSG (IDX Composite)",
@@ -165,22 +157,18 @@ function toTvSymbol(yahooSymbol: string) {
 }
 
 export default function PnLDashboard() {
-  // default IHSG
   const [selected, setSelected] = useState<StockItem>(IHSG_ITEM);
-
-  // chart reset (biar view gak nyangkut pas ganti saham)
   const [chartReset, setChartReset] = useState(0);
 
-  // search
   const [query, setQuery] = useState("IHSG");
   const debouncedQuery = useDebounced(query, 220);
   const [openSuggest, setOpenSuggest] = useState(false);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
 
-  // animasi price beat
   const [beatClass, setBeatClass] = useState("");
+  const lastPriceRef = useRef<number | null>(null);
+  const [quoteUpdatedAt, setQuoteUpdatedAt] = useState<number | null>(null);
 
-  // news pager stable
   const [newsPage, setNewsPage] = useState(1);
   const [knownTotalPages, setKnownTotalPages] = useState(1);
 
@@ -193,6 +181,13 @@ export default function PnLDashboard() {
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
   }, []);
+
+  useEffect(() => {
+    setQuoteUpdatedAt(null);
+    lastPriceRef.current = null;
+    setBeatClass("");
+    setNewsPage(1);
+  }, [selected.symbol]);
 
   const popular: StockItem[] = useMemo(
     () => [
@@ -244,9 +239,7 @@ export default function PnLDashboard() {
       ? `/api/yahoo/search?q=${encodeURIComponent(debouncedQuery)}`
       : null,
     fetcher,
-    {
-      revalidateOnFocus: false,
-    }
+    { revalidateOnFocus: false }
   );
 
   const suggestions: StockItem[] = useMemo(() => {
@@ -272,51 +265,67 @@ export default function PnLDashboard() {
     return Array.from(merged.values()).slice(0, 12);
   }, [debouncedQuery, searchData, popular]);
 
-  // last close buat card + PNL (1mo/1d)
-  const quoteKey = useMemo(() => {
+  // history
+  const chartKey = useMemo(() => {
     return `/api/yahoo/chart?symbol=${encodeURIComponent(
       selected.symbol
     )}&range=1mo&interval=1d`;
   }, [selected.symbol]);
 
   const { data: chartData, isLoading: chartLoading } = useSWR<ChartResponse>(
-    quoteKey,
+    chartKey,
     fetcher,
-    {
-      revalidateOnFocus: false,
-    }
+    { revalidateOnFocus: false }
   );
 
   const candles = chartData?.candles ?? [];
   const lastClose = chartData?.lastClose ?? null;
 
-  const prevClose =
-    candles.length >= 2 ? candles[candles.length - 2].close : null;
-  const change =
-    lastClose != null && prevClose != null ? lastClose - prevClose : null;
-  const changePct =
-    lastClose != null && prevClose != null && prevClose !== 0
-      ? (change! / prevClose) * 100
-      : null;
+  // quote (fix route)
+  const quoteKey = useMemo(
+    () => `/api/yahoo/quote?symbol=${encodeURIComponent(selected.symbol)}`,
+    [selected.symbol]
+  );
+
+  const {
+    data: quoteData,
+    error: quoteError,
+    isLoading: quoteLoading,
+  } = useSWR<QuoteResponse>(quoteKey, fetcher, {
+    refreshInterval: 8000,
+    dedupingInterval: 3000,
+    revalidateOnFocus: true,
+    onSuccess: () => setQuoteUpdatedAt(Date.now()),
+  });
+
+  const livePrice = quoteData?.price ?? lastClose;
 
   useEffect(() => {
-    if (change == null) return;
-    const cls = change >= 0 ? "price-beat-up" : "price-beat-down";
-    setBeatClass(cls);
+    if (livePrice == null) return;
+
+    const prev = lastPriceRef.current;
+    lastPriceRef.current = livePrice;
+    if (prev == null) return;
+
+    const diff = livePrice - prev;
+    if (diff === 0) return;
+
+    setBeatClass(diff > 0 ? "price-beat-up" : "price-beat-down");
     const t = setTimeout(() => setBeatClass(""), 700);
     return () => clearTimeout(t);
-  }, [change]);
+  }, [livePrice]);
 
-  const isUp = (change ?? 0) >= 0;
-  const changeColor = isUp ? "text-emerald-300" : "text-rose-300";
-  const changeBg = isUp ? "bg-emerald-500/10" : "bg-rose-500/10";
+  const updateAt =
+    quoteData?.marketTime ??
+    quoteUpdatedAt ??
+    (candles.length ? candles[candles.length - 1].time * 1000 : null);
 
-  // reset news page on symbol change
-  useEffect(() => {
-    setNewsPage(1);
-  }, [selected.symbol]);
+  const tvSymbol = useMemo(
+    () => toTvSymbol(selected.symbol),
+    [selected.symbol]
+  );
 
-  // NEWS query: biar “BUMI” gak jadi planet
+  // news
   const newsKey = useMemo(() => {
     const q =
       selected.symbol === "^JKSE"
@@ -339,15 +348,9 @@ export default function PnLDashboard() {
     return Math.max(1, Math.ceil(total / size));
   }, [newsData]);
 
-  // ✅ pager stabil saat loading
   useEffect(() => {
     if (!newsLoading && totalPages) setKnownTotalPages(totalPages);
   }, [newsLoading, totalPages]);
-
-  const tvSymbol = useMemo(
-    () => toTvSymbol(selected.symbol),
-    [selected.symbol]
-  );
 
   const inputBase =
     "w-full border border-neutral-800 bg-neutral-950/70 px-4 py-3 text-base text-neutral-100 outline-none ring-offset-2 focus:ring-2 focus:ring-sky-400/20";
@@ -362,8 +365,8 @@ export default function PnLDashboard() {
           IDX Chart • PNL • News
         </h1>
         <p className="mt-2 text-sm text-neutral-400">
-          Chart TradingView (Daily) di atas, kalkulator di bawah chart, news di
-          bawah kalkulator.
+          Chart di atas, stats di bawah chart, kalkulator di bawahnya, news
+          paling bawah.
         </p>
       </div>
 
@@ -371,170 +374,133 @@ export default function PnLDashboard() {
         <MarketTicker />
       </div>
 
-      {/* CHART */}
       <section className="rounded-2xl border border-neutral-800 bg-neutral-900/60 p-5 shadow-sm backdrop-blur">
-        <div className="grid gap-4 md:grid-cols-[1fr_auto] md:items-end">
-          {/* SEARCH */}
-          <div ref={searchWrapRef}>
-            <label className="text-sm font-medium text-neutral-200">
-              Cari saham IDX
-            </label>
+        {/* SEARCH */}
+        <div ref={searchWrapRef}>
+          <label className="text-sm font-medium text-neutral-200">
+            Cari saham IDX
+          </label>
 
-            <div className="mt-2 flex items-center gap-2">
-              <StockLogo
-                display={selected.display}
-                symbol={selected.symbol}
-                name={selected.name}
+          <div className="mt-2 flex items-center gap-2">
+            <StockLogo
+              display={selected.display}
+              symbol={selected.symbol}
+              name={selected.name}
+            />
+
+            <div className="relative w-full">
+              <input
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setOpenSuggest(true);
+                }}
+                onFocus={() => setOpenSuggest(true)}
+                placeholder="Ketik: BBCA / TLKM / IHSG ..."
+                className={inputBase}
+                inputMode="search"
               />
 
-              <div className="relative w-full">
-                <input
-                  value={query}
-                  onChange={(e) => {
-                    setQuery(e.target.value);
-                    setOpenSuggest(true);
-                  }}
-                  onFocus={() => setOpenSuggest(true)}
-                  placeholder="Ketik: BBCA / TLKM / IHSG ..."
-                  className={inputBase}
-                  inputMode="search"
-                />
-
-                <button
-                  type="button"
-                  onClick={() => setOpenSuggest((v) => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 border border-neutral-800 bg-neutral-950/60 px-2 py-1 text-xs text-neutral-200 hover:bg-neutral-800 active:scale-[0.98] transition"
-                  title="Toggle list"
-                >
-                  {openSuggest ? "▲" : "▼"}
-                </button>
-
-                {openSuggest && (
-                  <div className="animate-fade-up absolute z-20 mt-2 w-full overflow-hidden rounded-xl border border-neutral-800 bg-neutral-950 shadow-lg">
-                    <div className="flex items-center justify-between px-3 py-2 text-xs text-neutral-400">
-                      <span>
-                        {searchLoading
-                          ? "Searching..."
-                          : debouncedQuery.trim()
-                          ? "Hasil"
-                          : "Popular"}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setQuery("")}
-                        className="rounded-md border border-neutral-800 bg-neutral-950 px-2 py-1 text-xs hover:bg-neutral-800 active:scale-[0.98] transition"
-                      >
-                        Clear
-                      </button>
-                    </div>
-
-                    <div className="max-h-72 overflow-auto">
-                      {(debouncedQuery.trim() ? suggestions : popular).map(
-                        (it) => (
-                          <button
-                            key={it.symbol}
-                            type="button"
-                            onClick={() => {
-                              setSelected(
-                                it.symbol === "^JKSE" ? IHSG_ITEM : it
-                              );
-                              setQuery(pickLabel(it));
-                              setOpenSuggest(false);
-                              setChartReset((x) => x + 1);
-                            }}
-                            className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-neutral-900 active:bg-neutral-800 transition"
-                          >
-                            <StockLogo
-                              display={it.display}
-                              symbol={it.symbol}
-                              name={it.name}
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-medium text-neutral-100">
-                                  {pickLabel(it)}
-                                </span>
-                                <span className="text-xs text-neutral-500">
-                                  {it.exch}
-                                </span>
-                              </div>
-                              <div className="truncate text-xs text-neutral-400">
-                                {it.name}
-                              </div>
-                            </div>
-                          </button>
-                        )
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* reset ke IHSG */}
               <button
                 type="button"
-                onClick={() => {
-                  setSelected(IHSG_ITEM);
-                  setQuery("IHSG");
-                  setOpenSuggest(false);
-                  setChartReset((x) => x + 1);
-                }}
-                className="h-12 w-12 border border-neutral-800 bg-neutral-950/60 text-sm text-neutral-200 hover:bg-neutral-800 active:scale-[0.98] transition"
-                title="Reset ke IHSG"
+                onClick={() => setOpenSuggest((v) => !v)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 border border-neutral-800 bg-neutral-950/60 px-2 py-1 text-xs text-neutral-200 hover:bg-neutral-800 active:scale-[0.98] transition"
+                title="Toggle list"
               >
-                ↺
+                {openSuggest ? "▲" : "▼"}
               </button>
-            </div>
 
-            <div className="mt-2 text-xs text-neutral-500">
-              {selected.display} — {selected.name}
-            </div>
-          </div>
+              {openSuggest && (
+                <div className="animate-fade-up absolute z-20 mt-2 w-full overflow-hidden rounded-xl border border-neutral-800 bg-neutral-950 shadow-lg">
+                  <div className="flex items-center justify-between px-3 py-2 text-xs text-neutral-400">
+                    <span>
+                      {searchLoading
+                        ? "Searching..."
+                        : debouncedQuery.trim()
+                        ? "Hasil"
+                        : "Popular"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setQuery("")}
+                      className="rounded-md border border-neutral-800 bg-neutral-950 px-2 py-1 text-xs hover:bg-neutral-800 active:scale-[0.98] transition"
+                    >
+                      Clear
+                    </button>
+                  </div>
 
-          {/* LAST CLOSE CARD */}
-          <div className="md:justify-self-end">
-            <div className="rounded-2xl border border-neutral-800 bg-neutral-950/40 p-4 shadow-sm backdrop-blur">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="text-xs text-neutral-500">
-                    Harga Terakhir (Close • Yahoo)
-                  </div>
-                  <div className="mt-1 text-lg font-semibold text-neutral-100">
-                    {lastClose != null
-                      ? selected.symbol === "^JKSE"
-                        ? formatNumber(lastClose, 2)
-                        : formatIDR(lastClose)
-                      : chartLoading
-                      ? "Loading..."
-                      : "-"}
-                  </div>
-                  <div className="mt-1 text-[11px] text-neutral-500">
-                    {selected.display} • 1D
+                  <div className="max-h-72 overflow-auto">
+                    {(debouncedQuery.trim() ? suggestions : popular).map(
+                      (it) => (
+                        <button
+                          key={it.symbol}
+                          type="button"
+                          onClick={() => {
+                            setSelected(it.symbol === "^JKSE" ? IHSG_ITEM : it);
+                            setQuery(pickLabel(it));
+                            setOpenSuggest(false);
+                            setChartReset((x) => x + 1);
+                          }}
+                          className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-neutral-900 active:bg-neutral-800 transition"
+                        >
+                          <StockLogo
+                            display={it.display}
+                            symbol={it.symbol}
+                            name={it.name}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-medium text-neutral-100">
+                                {pickLabel(it)}
+                              </span>
+                              <span className="text-xs text-neutral-500">
+                                {it.exch}
+                              </span>
+                            </div>
+                            <div className="truncate text-xs text-neutral-400">
+                              {it.name}
+                            </div>
+                          </div>
+                        </button>
+                      )
+                    )}
                   </div>
                 </div>
-
-                {change != null && changePct != null ? (
-                  <div
-                    className={`px-3 py-2 ${changeBg} ${beatClass} rounded-xl`}
-                  >
-                    <div className={`text-sm font-semibold ${changeColor}`}>
-                      {isUp ? "▲" : "▼"} {fmtSigned(change, 2)}
-                    </div>
-                    <div className={`text-xs ${changeColor}`}>
-                      {fmtSigned(changePct, 2)}%
-                    </div>
-                  </div>
-                ) : (
-                  <div className="text-xs text-neutral-500">
-                    {chartLoading ? "…" : "No Δ"}
-                  </div>
-                )}
-              </div>
+              )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSelected(IHSG_ITEM);
+                setQuery("IHSG");
+                setOpenSuggest(false);
+                setChartReset((x) => x + 1);
+              }}
+              className="h-12 w-12 border border-neutral-800 bg-neutral-950/60 text-sm text-neutral-200 hover:bg-neutral-800 active:scale-[0.98] transition"
+              title="Reset ke IHSG"
+            >
+              ↺
+            </button>
           </div>
+
+          <div className="mt-2 text-xs text-neutral-500">
+            {selected.display} — {selected.name} • update:{" "}
+            {updateAt
+              ? formatJakarta(updateAt)
+              : quoteLoading || chartLoading
+              ? "Loading..."
+              : "-"}
+          </div>
+
+          {quoteError && (
+            <div className="mt-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+              Quote error: {String((quoteError as any)?.message ?? quoteError)}
+            </div>
+          )}
         </div>
 
-        {/* CHART */}
+        {/* CHART FULL WIDTH */}
         <div className="mt-5">
           <StockChartTV
             tvSymbol={tvSymbol}
@@ -543,12 +509,24 @@ export default function PnLDashboard() {
             resetKey={chartReset}
           />
         </div>
+
+        {/* STATS BELOW CHART (biar chart gak kecil) */}
+        <div className="mt-4">
+          <StockKeyStats
+            selected={selected}
+            candles={candles}
+            quote={quoteData}
+            loading={quoteLoading || chartLoading}
+            updateAt={updateAt}
+            beatClass={beatClass}
+          />
+        </div>
       </section>
 
       {/* PNL */}
       <div className="mt-6">
         <PnLCalculator
-          currentPrice={lastClose ?? undefined}
+          currentPrice={livePrice ?? undefined}
           symbol={selected.symbol}
         />
       </div>
@@ -625,7 +603,9 @@ export default function PnLDashboard() {
                       <div className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs text-neutral-500">
                         <span>{displaySource}</span>
                         <span>•</span>
-                        <span>{formatJakarta(n.publishedAt)}</span>
+                        <span>
+                          {n.publishedAt ? formatJakarta(n.publishedAt) : "-"}
+                        </span>
                       </div>
                     </div>
                   </div>

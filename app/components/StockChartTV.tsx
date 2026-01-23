@@ -129,7 +129,7 @@ export default function StockChartTV({
   }, [containerId, tvSymbol, interval, theme, resetKey]);
 
   return (
-    <div className="h-[520px] w-full overflow-hidden rounded-2xl border border-neutral-800 bg-neutral-950 md:h-[640px]">
+    <div className="h-[620px] w-full overflow-hidden rounded-2xl border border-neutral-800 bg-neutral-950 md:h-[720px]">
       <div id={containerId} className="h-full w-full" />
     </div>
   );
