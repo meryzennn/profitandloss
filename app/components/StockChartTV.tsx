@@ -10,7 +10,7 @@ declare global {
 
 type Props = {
   tvSymbol: string;
-  interval?: string; // default "D"
+  interval?: string;
   theme?: "dark" | "light";
   resetKey?: string | number;
 };
@@ -51,11 +51,11 @@ export default function StockChartTV({
   theme = "dark",
   resetKey,
 }: Props) {
-  const reactId = useId(); // stabil SSR/CSR
-  const containerId = useMemo(
-    () => `tv_${reactId.replace(/:/g, "_")}`,
-    [reactId]
-  );
+  const reactId = useId();
+  const containerId = useMemo(() => {
+    const rk = resetKey ?? 0;
+    return `tv_${reactId.replace(/:/g, "_")}_${String(rk)}`;
+  }, [reactId, resetKey]);
 
   const widgetRef = useRef<any>(null);
 
@@ -79,32 +79,26 @@ export default function StockChartTV({
         container_id: containerId,
         autosize: true,
         symbol: tvSymbol,
-        interval, // "D" default, tapi toolbar bakal muncul jadi user bisa ganti
+        interval,
         timezone: "Asia/Jakarta",
         locale: "id",
         theme,
         style: "1",
-
-        // ✅ BALIKIN TOOLBAR ATAS (timeframe + indikator)
         hide_top_toolbar: false,
-
-        // ✅ SIDE TOOLBAR tetep disembunyiin biar gak rame
         hide_side_toolbar: true,
-
         allow_symbol_change: false,
         save_image: false,
-
-        // ✅ RANGE BAWAH (1D/5D/1M/3M/6M/YTD/1Y/5Y/All biasanya muncul)
         withdateranges: true,
-
         details: false,
         hotlist: false,
         calendar: false,
         show_popup_button: false,
         studies: [],
 
-        // ❗JANGAN matiin timeframes_toolbar lagi
+        // 🔥 penting: jangan simpan setting/zoom ke localstorage
         disabled_features: [
+          "use_localstorage_for_settings",
+          "save_chart_properties_to_local_storage",
           "header_symbol_search",
           "symbol_search_hot_key",
           "header_compare",
@@ -126,11 +120,14 @@ export default function StockChartTV({
       const el = document.getElementById(containerId);
       if (el) el.innerHTML = "";
     };
-  }, [containerId, tvSymbol, interval, theme, resetKey]);
+  }, [containerId, tvSymbol, interval, theme]);
 
   return (
-    <div className="h-[620px] w-full overflow-hidden rounded-2xl border border-neutral-800 bg-neutral-950 md:h-[720px]">
-      <div id={containerId} className="h-full w-full" />
+    <div className="w-full overflow-hidden rounded-2xl border border-neutral-800 bg-neutral-950">
+      <div
+        id={containerId}
+        className="h-[55vh] min-h-[420px] w-full md:h-[640px]"
+      />
     </div>
   );
 }
