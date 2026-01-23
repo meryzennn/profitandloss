@@ -3,7 +3,7 @@
 import Link from "next/link";
 import React, { useEffect, useState } from "react";
 
-const COOKIE_NAME = "zendash_cookie_consent";
+const COOKIE_NAME = "ZenPnL_cookie_consent";
 
 function getCookie(name: string) {
   if (typeof document === "undefined") return "";
@@ -41,8 +41,8 @@ export default function CookieBanner() {
             <span className="font-semibold text-neutral-100">
               We use cookies
             </span>{" "}
-            untuk nyimpen preferensi (contoh: consent) dan bantu pengalaman
-            penggunaan. Lihat detail di{" "}
+            untuk menyimpan preferensi dan bantu pengalaman penggunaan. Lihat
+            detail di{" "}
             <Link
               href="/privacy"
               className="text-sky-300 hover:underline underline-offset-4"

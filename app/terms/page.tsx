@@ -12,7 +12,7 @@ export default function TermsPage() {
 
       <div className="mt-8 space-y-6 text-sm text-neutral-300 leading-relaxed">
         <p>
-          ZenDash disediakan “as-is” untuk tujuan informasi dan edukasi.{" "}
+          ZenPnL disediakan “as-is” untuk tujuan informasi dan edukasi.{" "}
           <span className="italic text-neutral-400">
             Bukan financial advice.
           </span>
@@ -55,7 +55,7 @@ export default function TermsPage() {
 
         <p className="text-neutral-500">
           <Link href="/" className="text-sky-300 hover:underline">
-            ← Back to ZenDash
+            ← Back to ZenPnL
           </Link>
         </p>
       </div>

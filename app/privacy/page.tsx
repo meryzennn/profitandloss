@@ -10,7 +10,7 @@ export default function PrivacyPage() {
 
       <div className="mt-8 space-y-6 text-sm text-neutral-300 leading-relaxed">
         <p>
-          ZenDash adalah web tools untuk melihat chart, menghitung PnL, dan
+          ZenPnL adalah web tools untuk melihat chart, menghitung PnL, dan
           membaca berita. Kami tidak meminta data sensitif (KTP, rekening, dsb).
         </p>
 
@@ -18,7 +18,7 @@ export default function PrivacyPage() {
           <h2 className="text-lg font-semibold text-neutral-100">Cookies</h2>
           <p>
             Kami menggunakan cookies untuk menyimpan preferensi seperti status
-            persetujuan cookie (cookie consent). ZenDash juga melakukan request
+            persetujuan cookie (cookie consent). ZenPnL juga melakukan request
             ke layanan pihak ketiga untuk data market/news; layanan tersebut
             mungkin memiliki kebijakan sendiri.
           </p>
@@ -30,7 +30,7 @@ export default function PrivacyPage() {
           </h2>
           <p>
             Data market & berita dapat berasal dari pihak ketiga. Kami tidak
-            mengontrol bagaimana pihak ketiga memproses data mereka. ZenDash
+            mengontrol bagaimana pihak ketiga memproses data mereka. ZenPnL
             hanya menampilkan hasil untuk tujuan informasi.
           </p>
         </div>
@@ -51,7 +51,7 @@ export default function PrivacyPage() {
 
         <p className="text-neutral-500">
           <Link href="/" className="text-sky-300 hover:underline">
-            ← Back to ZenDash
+            ← Back to ZenPnL
           </Link>
         </p>
       </div>

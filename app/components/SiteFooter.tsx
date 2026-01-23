@@ -108,7 +108,7 @@ export default function SiteFooter() {
 
               <div className="flex flex-col leading-tight">
                 <span className="text-lg font-semibold tracking-tight text-neutral-100">
-                  ZenDash
+                  ZenPnL
                 </span>
               </div>
             </div>
@@ -173,7 +173,7 @@ export default function SiteFooter() {
             </div>
 
             <p className="text-xs text-neutral-500 flex items-center gap-1">
-              © 2026 ZenDash • Built with Next.js by{" "}
+              © 2026 ZenPnL • Built with Next.js by{" "}
               <a
                 href="https://0x5zen.vercel.app/"
                 target="_blank"
