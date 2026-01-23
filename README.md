@@ -1,7 +1,6 @@
+# ZenPnL
 
-# ZenDash
-
-ZenDash is a lightweight dashboard for Indonesian stocks (IDX) that combines an embedded TradingView chart, a PnL calculator, and a news feed in one place.
+ZenPnL is a lightweight dashboard for Indonesian stocks (IDX) that combines an embedded TradingView chart, a PnL calculator, and a news feed in one place.
 
 This project is built for convenience and UI/UX experimentation. It is not financial advice.
 
@@ -30,39 +29,67 @@ This project is built for convenience and UI/UX experimentation. It is not finan
 
 Using pnpm:
 
-```bash
-pnpm install
-## Getting Started
+    pnpm install
 
-First, run the development server:
+Or npm:
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+    npm install
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### 2) Run the dev server
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+    pnpm dev
+    # or
+    npm run dev
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Open http://localhost:3000
 
-## Learn More
+## Environment Variables
 
-To learn more about Next.js, take a look at the following resources:
+Create a .env.local file (optional, recommended for correct canonical URLs):
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+    NEXT_PUBLIC_SITE_URL=http://localhost:3000
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+On Vercel, set:
 
-## Deploy on Vercel
+    NEXT_PUBLIC_SITE_URL=https://your-domain.vercel.app
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Deployment (Vercel)
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. Push the repo to GitHub
+2. Import the project in Vercel
+3. Add environment variable NEXT_PUBLIC_SITE_URL
+4. Deploy
+
+### Notes about Yahoo Finance
+
+This app uses public Yahoo endpoints. They are unofficial and can sometimes throttle or block requests in serverless environments.
+
+What ZenPnL does to reduce issues:
+- Uses polling intervals instead of aggressive streaming
+- Uses caching where appropriate
+- Uses fallback UI states when data is temporarily unavailable
+
+If you see empty ticker data or intermittent failures on Vercel:
+- Reduce refresh frequency
+- Ensure routes are dynamic where needed
+- Consider adding your own proxy or a paid market data provider for reliability
+
+## SEO / Social Preview
+
+ZenPnL uses Next.js Metadata API:
+- app/layout.tsx defines metadata, OpenGraph, Twitter, icons
+- app/opengraph-image.tsx generates a dynamic OG image
+- app/sitemap.ts and app/robots.ts enable indexing
+
+## Disclaimer
+
+ZenPnL is provided “as is” for educational and informational purposes only.
+It does not provide financial, investment, or trading advice.
+
+## Author
+
+Built by **0x5zen**  
+Website: https://0x5zen.vercel.app/
+
+## License
+MIT
