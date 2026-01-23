@@ -10,9 +10,8 @@ declare global {
 
 type Props = {
   tvSymbol: string;
-  interval?: string; // "D", "W", "1", "60", etc
+  interval?: string; // default "D"
   theme?: "dark" | "light";
-  /** ✅ boleh string/number, biar bisa pakai selected.symbol */
   resetKey?: string | number;
 };
 
@@ -34,7 +33,6 @@ function loadTradingViewScript() {
         );
         return;
       }
-
       const s = document.createElement("script");
       s.src = "https://s3.tradingview.com/tv.js";
       s.async = true;
@@ -44,7 +42,6 @@ function loadTradingViewScript() {
       document.head.appendChild(s);
     });
   }
-
   return tvScriptLoading;
 }
 
@@ -54,7 +51,7 @@ export default function StockChartTV({
   theme = "dark",
   resetKey,
 }: Props) {
-  const reactId = useId(); // ✅ stabil SSR/CSR
+  const reactId = useId(); // stabil SSR/CSR
   const containerId = useMemo(
     () => `tv_${reactId.replace(/:/g, "_")}`,
     [reactId]
@@ -69,7 +66,6 @@ export default function StockChartTV({
       await loadTradingViewScript();
       if (cancelled) return;
 
-      // cleanup lama
       try {
         widgetRef.current?.remove?.();
       } catch {}
@@ -79,27 +75,43 @@ export default function StockChartTV({
       if (!el) return;
       el.innerHTML = "";
 
-      // init widget baru
-      // Docs: https://www.tradingview.com/widget/advanced-chart/
       widgetRef.current = new window.TradingView.widget({
         container_id: containerId,
         autosize: true,
         symbol: tvSymbol,
-        interval,
+        interval, // "D" default, tapi toolbar bakal muncul jadi user bisa ganti
         timezone: "Asia/Jakarta",
         locale: "id",
         theme,
         style: "1",
+
+        // ✅ BALIKIN TOOLBAR ATAS (timeframe + indikator)
         hide_top_toolbar: false,
+
+        // ✅ SIDE TOOLBAR tetep disembunyiin biar gak rame
         hide_side_toolbar: true,
+
         allow_symbol_change: false,
         save_image: false,
+
+        // ✅ RANGE BAWAH (1D/5D/1M/3M/6M/YTD/1Y/5Y/All biasanya muncul)
         withdateranges: true,
+
         details: false,
         hotlist: false,
         calendar: false,
         show_popup_button: false,
         studies: [],
+
+        // ❗JANGAN matiin timeframes_toolbar lagi
+        disabled_features: [
+          "header_symbol_search",
+          "symbol_search_hot_key",
+          "header_compare",
+          "header_saveload",
+          "header_screenshot",
+          "header_undo_redo",
+        ],
       });
     }
 
@@ -111,15 +123,13 @@ export default function StockChartTV({
         widgetRef.current?.remove?.();
       } catch {}
       widgetRef.current = null;
-
       const el = document.getElementById(containerId);
       if (el) el.innerHTML = "";
     };
-    // ✅ resetKey boleh string/number, jadi aman
   }, [containerId, tvSymbol, interval, theme, resetKey]);
 
   return (
-    <div className="h-[420px] w-full overflow-hidden rounded-2xl border border-neutral-800 bg-neutral-950">
+    <div className="h-[520px] w-full overflow-hidden rounded-2xl border border-neutral-800 bg-neutral-950 md:h-[640px]">
       <div id={containerId} className="h-full w-full" />
     </div>
   );

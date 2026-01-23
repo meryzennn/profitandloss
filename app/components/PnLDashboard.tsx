@@ -7,7 +7,12 @@ import PnLCalculator from "./PnLCalculator";
 import MarketTicker from "./MarketTicker";
 import { formatNumber, formatIDR } from "@/app/lib/number";
 
-type StockItem = { symbol: string; name: string; exch: string };
+type StockItem = {
+  symbol: string; // yahoo: "BBCA.JK" / "^JKSE"
+  name: string;
+  exch: string;
+  display: string; // UI: "BBCA" / "IHSG"
+};
 
 type Candle = {
   time: number;
@@ -16,6 +21,7 @@ type Candle = {
   low: number;
   close: number;
 };
+
 type ChartResponse = {
   symbol: string;
   range: string;
@@ -26,11 +32,12 @@ type ChartResponse = {
 
 type NewsItem = {
   title: string;
-  source: string;
-  url: string; // final url (publisher) OR google news fallback
+  source: string; // Liputan6.com, CNBC Indonesia, ...
+  url: string; // google rss url
+  finalUrl: string; // publisher url
   publishedAt: number | null;
-  domain?: string | null;
-  favicon?: string | null;
+  domain: string | null; // liputan6.com
+  favicon: string | null; // /favicon.ico publisher
 };
 
 const fetcher = async (url: string) => {
@@ -68,36 +75,42 @@ function toTvSlug(name: string) {
 }
 
 /**
- * ✅ NO HOOKS, NO useMemo/useState/useEffect
- * Anti “Expected static flag missing” Turbopack bug.
+ * Logo kotak (no rounded), no hooks (aman dari bug Turbopack “static flag”)
  */
-function StockLogo({ symbol, name }: { symbol: string; name: string }) {
-  const base = symbol.replace(".JK", "").replace("^", "");
-  const slugName = toTvSlug(name);
-  const slugTicker = base.toLowerCase();
+function StockLogo({
+  display,
+  symbol,
+  name,
+}: {
+  display: string;
+  symbol: string;
+  name: string;
+}) {
+  const base = display || symbol.replace(".JK", "").replace("^", "");
+  const bg = hashColor(base);
 
   if (symbol === "^JKSE") {
     return (
-      <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-sky-500/25 bg-sky-500/15 text-[10px] font-extrabold text-sky-200">
+      <div className="grid h-9 w-9 shrink-0 place-items-center border border-sky-500/25 bg-sky-500/15 text-[10px] font-extrabold text-sky-200">
         IHSG
       </div>
     );
   }
 
+  const slugName = toTvSlug(name);
+  const slugTicker = base.toLowerCase();
   const cand1 = slugName
     ? `https://s3-symbol-logo.tradingview.com/${slugName}--big.svg`
     : "";
   const cand2 = `https://s3-symbol-logo.tradingview.com/${slugTicker}--big.svg`;
-  const bg = hashColor(base);
 
+  // eslint-disable-next-line @next/next/no-img-element
   return (
-    <div className="relative grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-xl border border-neutral-800 bg-neutral-950/60">
-      {/* img 1 (name slug), fallback ke img 2 (ticker slug), fallback ke avatar */}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
+    <div className="relative grid h-9 w-9 shrink-0 place-items-center overflow-hidden border border-neutral-800 bg-neutral-950/60">
       <img
         src={cand1 || cand2}
         data-fallback={cand1 ? cand2 : ""}
-        alt={`${symbol} logo`}
+        alt={`${base} logo`}
         className="h-7 w-7 object-contain"
         onError={(e) => {
           const img = e.currentTarget;
@@ -142,25 +155,34 @@ const IHSG_ITEM: StockItem = {
   symbol: "^JKSE",
   name: "IHSG (IDX Composite)",
   exch: "IDX",
+  display: "IHSG",
 };
 
-function toTvSymbol(symbol: string) {
-  if (symbol === "^JKSE") return "IDX:COMPOSITE";
-  const base = symbol.replace(".JK", "");
+function toTvSymbol(yahooSymbol: string) {
+  if (yahooSymbol === "^JKSE") return "IDX:COMPOSITE";
+  const base = yahooSymbol.replace(".JK", "");
   return `IDX:${base}`;
 }
 
 export default function PnLDashboard() {
-  const [query, setQuery] = useState("");
+  // default IHSG
+  const [selected, setSelected] = useState<StockItem>(IHSG_ITEM);
+
+  // chart reset (biar view gak nyangkut pas ganti saham)
+  const [chartReset, setChartReset] = useState(0);
+
+  // search
+  const [query, setQuery] = useState("IHSG");
   const debouncedQuery = useDebounced(query, 220);
   const [openSuggest, setOpenSuggest] = useState(false);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
 
-  // default: IHSG
-  const [selected, setSelected] = useState<StockItem>(IHSG_ITEM);
-
   // animasi price beat
-  const [beatClass, setBeatClass] = useState<string>("");
+  const [beatClass, setBeatClass] = useState("");
+
+  // news pager stable
+  const [newsPage, setNewsPage] = useState(1);
+  const [knownTotalPages, setKnownTotalPages] = useState(1);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -172,37 +194,76 @@ export default function PnLDashboard() {
     return () => document.removeEventListener("mousedown", onDown);
   }, []);
 
-  const { data: searchData, isLoading: searchLoading } = useSWR<{
-    quotes: StockItem[];
-  }>(
-    debouncedQuery
-      ? `/api/yahoo/search?q=${encodeURIComponent(debouncedQuery)}`
-      : null,
-    fetcher
-  );
-
   const popular: StockItem[] = useMemo(
     () => [
       IHSG_ITEM,
-      { symbol: "BBCA.JK", name: "PT Bank Central Asia Tbk", exch: "IDX" },
-      { symbol: "BBRI.JK", name: "PT Bank Rakyat Indonesia Tbk", exch: "IDX" },
-      { symbol: "BMRI.JK", name: "PT Bank Mandiri Tbk", exch: "IDX" },
-      { symbol: "TLKM.JK", name: "PT Telkom Indonesia Tbk", exch: "IDX" },
-      { symbol: "ASII.JK", name: "Astra International Tbk", exch: "IDX" },
-      { symbol: "BUMI.JK", name: "Bumi Resources Tbk", exch: "IDX" },
+      {
+        symbol: "BBCA.JK",
+        name: "PT Bank Central Asia Tbk",
+        exch: "IDX",
+        display: "BBCA",
+      },
+      {
+        symbol: "BBRI.JK",
+        name: "PT Bank Rakyat Indonesia Tbk",
+        exch: "IDX",
+        display: "BBRI",
+      },
+      {
+        symbol: "BMRI.JK",
+        name: "PT Bank Mandiri Tbk",
+        exch: "IDX",
+        display: "BMRI",
+      },
+      {
+        symbol: "TLKM.JK",
+        name: "PT Telkom Indonesia Tbk",
+        exch: "IDX",
+        display: "TLKM",
+      },
+      {
+        symbol: "ASII.JK",
+        name: "Astra International Tbk",
+        exch: "IDX",
+        display: "ASII",
+      },
+      {
+        symbol: "BUMI.JK",
+        name: "Bumi Resources Tbk",
+        exch: "IDX",
+        display: "BUMI",
+      },
     ],
     []
   );
 
+  const { data: searchData, isLoading: searchLoading } = useSWR<{
+    quotes: { symbol: string; name: string; exch: string }[];
+  }>(
+    debouncedQuery
+      ? `/api/yahoo/search?q=${encodeURIComponent(debouncedQuery)}`
+      : null,
+    fetcher,
+    {
+      revalidateOnFocus: false,
+    }
+  );
+
   const suggestions: StockItem[] = useMemo(() => {
     const q = debouncedQuery.trim().toLowerCase();
-    const base = (searchData?.quotes ?? []).filter((x) =>
-      x.symbol.endsWith(".JK")
-    );
+    if (!q) return popular;
+
+    const base = (searchData?.quotes ?? [])
+      .filter((x) => x.symbol.endsWith(".JK"))
+      .map<StockItem>((x) => ({
+        symbol: x.symbol,
+        name: x.name,
+        exch: x.exch || "IDX",
+        display: x.symbol.replace(".JK", ""),
+      }));
+
     const wantsIhsg =
       q.includes("ihsg") || q.includes("jkse") || q.includes("idx composite");
-
-    if (!q) return popular;
 
     const merged = new Map<string, StockItem>();
     if (wantsIhsg) merged.set(IHSG_ITEM.symbol, IHSG_ITEM);
@@ -211,19 +272,21 @@ export default function PnLDashboard() {
     return Array.from(merged.values()).slice(0, 12);
   }, [debouncedQuery, searchData, popular]);
 
-  // last close (1mo,1d) buat PNL
+  // last close buat card + PNL (1mo/1d)
   const quoteKey = useMemo(() => {
-    return selected
-      ? `/api/yahoo/chart?symbol=${encodeURIComponent(
-          selected.symbol
-        )}&range=1mo&interval=1d`
-      : null;
-  }, [selected]);
+    return `/api/yahoo/chart?symbol=${encodeURIComponent(
+      selected.symbol
+    )}&range=1mo&interval=1d`;
+  }, [selected.symbol]);
 
   const { data: chartData, isLoading: chartLoading } = useSWR<ChartResponse>(
     quoteKey,
-    fetcher
+    fetcher,
+    {
+      revalidateOnFocus: false,
+    }
   );
+
   const candles = chartData?.candles ?? [];
   const lastClose = chartData?.lastClose ?? null;
 
@@ -248,15 +311,17 @@ export default function PnLDashboard() {
   const changeColor = isUp ? "text-emerald-300" : "text-rose-300";
   const changeBg = isUp ? "bg-emerald-500/10" : "bg-rose-500/10";
 
-  // news pager
-  const [newsPage, setNewsPage] = useState(1);
-  useEffect(() => setNewsPage(1), [selected]);
+  // reset news page on symbol change
+  useEffect(() => {
+    setNewsPage(1);
+  }, [selected.symbol]);
 
+  // NEWS query: biar “BUMI” gak jadi planet
   const newsKey = useMemo(() => {
     const q =
       selected.symbol === "^JKSE"
         ? "IHSG IDX saham indonesia"
-        : `${selected.symbol.replace(".JK", "")} saham ${selected.name} IDX`;
+        : `${selected.display} saham IDX ${selected.name}`;
     return `/api/news?q=${encodeURIComponent(q)}&page=${newsPage}&pageSize=10`;
   }, [selected, newsPage]);
 
@@ -266,7 +331,7 @@ export default function PnLDashboard() {
     pageSize: number;
     total: number;
     news: NewsItem[];
-  }>(newsKey, fetcher);
+  }>(newsKey, fetcher, { revalidateOnFocus: false });
 
   const totalPages = useMemo(() => {
     const total = newsData?.total ?? 0;
@@ -274,29 +339,31 @@ export default function PnLDashboard() {
     return Math.max(1, Math.ceil(total / size));
   }, [newsData]);
 
+  // ✅ pager stabil saat loading
+  useEffect(() => {
+    if (!newsLoading && totalPages) setKnownTotalPages(totalPages);
+  }, [newsLoading, totalPages]);
+
   const tvSymbol = useMemo(
     () => toTvSymbol(selected.symbol),
     [selected.symbol]
   );
 
   const inputBase =
-    "w-full rounded-xl border border-neutral-800 bg-neutral-950/70 px-4 py-3 text-base text-neutral-100 outline-none ring-offset-2 focus:ring-2 focus:ring-neutral-100/10";
+    "w-full border border-neutral-800 bg-neutral-950/70 px-4 py-3 text-base text-neutral-100 outline-none ring-offset-2 focus:ring-2 focus:ring-sky-400/20";
+
+  const pickLabel = (it: StockItem) =>
+    it.symbol === "^JKSE" ? "IHSG" : it.display;
 
   return (
-    <main
-      className={[
-        "min-h-screen",
-        "bg-[radial-gradient(ellipse_at_top,rgba(56,189,248,0.10),transparent_55%)]",
-        "mx-auto max-w-5xl px-4 py-8",
-      ].join(" ")}
-    >
+    <main className="mx-auto min-h-screen max-w-6xl px-4 py-8 bg-[radial-gradient(ellipse_at_top,rgba(56,189,248,0.10),transparent_55%)]">
       <div className="mb-4">
         <h1 className="text-2xl font-semibold tracking-tight text-neutral-50">
           IDX Chart • PNL • News
         </h1>
         <p className="mt-2 text-sm text-neutral-400">
-          Chart TradingView di atas, kalkulator di bawah chart, news di bawah
-          kalkulator.
+          Chart TradingView (Daily) di atas, kalkulator di bawah chart, news di
+          bawah kalkulator.
         </p>
       </div>
 
@@ -304,15 +371,21 @@ export default function PnLDashboard() {
         <MarketTicker />
       </div>
 
+      {/* CHART */}
       <section className="rounded-2xl border border-neutral-800 bg-neutral-900/60 p-5 shadow-sm backdrop-blur">
         <div className="grid gap-4 md:grid-cols-[1fr_auto] md:items-end">
+          {/* SEARCH */}
           <div ref={searchWrapRef}>
             <label className="text-sm font-medium text-neutral-200">
               Cari saham IDX
             </label>
 
             <div className="mt-2 flex items-center gap-2">
-              <StockLogo symbol={selected.symbol} name={selected.name} />
+              <StockLogo
+                display={selected.display}
+                symbol={selected.symbol}
+                name={selected.name}
+              />
 
               <div className="relative w-full">
                 <input
@@ -330,7 +403,7 @@ export default function PnLDashboard() {
                 <button
                   type="button"
                   onClick={() => setOpenSuggest((v) => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg border border-neutral-800 bg-neutral-950/60 px-2 py-1 text-xs text-neutral-200 hover:bg-neutral-800 active:scale-[0.98] transition"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 border border-neutral-800 bg-neutral-950/60 px-2 py-1 text-xs text-neutral-200 hover:bg-neutral-800 active:scale-[0.98] transition"
                   title="Toggle list"
                 >
                   {openSuggest ? "▲" : "▼"}
@@ -348,10 +421,7 @@ export default function PnLDashboard() {
                       </span>
                       <button
                         type="button"
-                        onClick={() => {
-                          setQuery("");
-                          setOpenSuggest(false);
-                        }}
+                        onClick={() => setQuery("")}
                         className="rounded-md border border-neutral-800 bg-neutral-950 px-2 py-1 text-xs hover:bg-neutral-800 active:scale-[0.98] transition"
                       >
                         Clear
@@ -368,20 +438,21 @@ export default function PnLDashboard() {
                               setSelected(
                                 it.symbol === "^JKSE" ? IHSG_ITEM : it
                               );
-                              setQuery(
-                                it.symbol === "^JKSE"
-                                  ? "IHSG"
-                                  : it.symbol.replace(".JK", "")
-                              );
+                              setQuery(pickLabel(it));
                               setOpenSuggest(false);
+                              setChartReset((x) => x + 1);
                             }}
                             className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-neutral-900 active:bg-neutral-800 transition"
                           >
-                            <StockLogo symbol={it.symbol} name={it.name} />
+                            <StockLogo
+                              display={it.display}
+                              symbol={it.symbol}
+                              name={it.name}
+                            />
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="font-medium text-neutral-100">
-                                  {it.symbol}
+                                  {pickLabel(it)}
                                 </span>
                                 <span className="text-xs text-neutral-500">
                                   {it.exch}
@@ -399,14 +470,16 @@ export default function PnLDashboard() {
                 )}
               </div>
 
+              {/* reset ke IHSG */}
               <button
                 type="button"
                 onClick={() => {
                   setSelected(IHSG_ITEM);
                   setQuery("IHSG");
                   setOpenSuggest(false);
+                  setChartReset((x) => x + 1);
                 }}
-                className="h-12 w-12 rounded-xl border border-neutral-800 bg-neutral-950/60 text-sm text-neutral-200 hover:bg-neutral-800 active:scale-[0.98] transition"
+                className="h-12 w-12 border border-neutral-800 bg-neutral-950/60 text-sm text-neutral-200 hover:bg-neutral-800 active:scale-[0.98] transition"
                 title="Reset ke IHSG"
               >
                 ↺
@@ -414,15 +487,18 @@ export default function PnLDashboard() {
             </div>
 
             <div className="mt-2 text-xs text-neutral-500">
-              {selected.symbol} — {selected.name}
+              {selected.display} — {selected.name}
             </div>
           </div>
 
+          {/* LAST CLOSE CARD */}
           <div className="md:justify-self-end">
             <div className="rounded-2xl border border-neutral-800 bg-neutral-950/40 p-4 shadow-sm backdrop-blur">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="text-xs text-neutral-500">Harga Terakhir</div>
+                  <div className="text-xs text-neutral-500">
+                    Harga Terakhir (Close • Yahoo)
+                  </div>
                   <div className="mt-1 text-lg font-semibold text-neutral-100">
                     {lastClose != null
                       ? selected.symbol === "^JKSE"
@@ -433,13 +509,13 @@ export default function PnLDashboard() {
                       : "-"}
                   </div>
                   <div className="mt-1 text-[11px] text-neutral-500">
-                    {selected.symbol} • 1D (close)
+                    {selected.display} • 1D
                   </div>
                 </div>
 
                 {change != null && changePct != null ? (
                   <div
-                    className={`rounded-xl px-3 py-2 ${changeBg} ${beatClass}`}
+                    className={`px-3 py-2 ${changeBg} ${beatClass} rounded-xl`}
                   >
                     <div className={`text-sm font-semibold ${changeColor}`}>
                       {isUp ? "▲" : "▼"} {fmtSigned(change, 2)}
@@ -458,15 +534,18 @@ export default function PnLDashboard() {
           </div>
         </div>
 
+        {/* CHART */}
         <div className="mt-5">
           <StockChartTV
             tvSymbol={tvSymbol}
             theme="dark"
-            resetKey={selected.symbol}
+            interval="D"
+            resetKey={chartReset}
           />
         </div>
       </section>
 
+      {/* PNL */}
       <div className="mt-6">
         <PnLCalculator
           currentPrice={lastClose ?? undefined}
@@ -474,16 +553,13 @@ export default function PnLDashboard() {
         />
       </div>
 
-      {/* NEWS: NO THUMBNAIL */}
+      {/* NEWS */}
       <section className="mt-6 rounded-2xl border border-neutral-800 bg-neutral-900/60 p-5 shadow-sm backdrop-blur">
         <div className="mb-3 flex items-center justify-between">
           <div>
             <h2 className="text-lg font-semibold text-neutral-50">News</h2>
             <div className="mt-1 text-xs text-neutral-500">
-              {selected.symbol === "^JKSE"
-                ? "IHSG / IDX"
-                : selected.symbol.replace(".JK", "")}{" "}
-              • terbaru
+              {selected.display} • urut terbaru
             </div>
           </div>
 
@@ -497,12 +573,14 @@ export default function PnLDashboard() {
               Prev
             </button>
             <span className="text-neutral-400">
-              {newsPage}/{totalPages}
+              {newsPage}/{knownTotalPages}
             </span>
             <button
               type="button"
-              onClick={() => setNewsPage((p) => Math.min(totalPages, p + 1))}
-              disabled={newsPage >= totalPages || newsLoading}
+              onClick={() =>
+                setNewsPage((p) => Math.min(knownTotalPages, p + 1))
+              }
+              disabled={newsPage >= knownTotalPages || newsLoading}
               className="rounded-lg border border-neutral-800 bg-neutral-950/50 px-3 py-2 text-neutral-200 disabled:opacity-40 hover:bg-neutral-800 transition"
             >
               Next
@@ -524,47 +602,44 @@ export default function PnLDashboard() {
           </div>
         ) : (
           <div className="grid gap-3">
-            {(newsData?.news ?? []).map((n) => (
-              <a
-                key={n.url + n.title}
-                href={n.url}
-                target="_blank"
-                rel="noreferrer"
-                className="group flex items-center justify-between gap-3 rounded-xl border border-neutral-800 bg-neutral-950/40 p-4 hover:bg-neutral-900 active:scale-[0.99] transition"
-              >
-                <div className="flex min-w-0 items-start gap-3">
-                  <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-neutral-800 bg-neutral-950">
-                    {n.favicon ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={n.favicon} alt="" className="h-6 w-6" />
-                    ) : (
-                      <span className="text-xs font-bold text-neutral-400">
-                        N
+            {(newsData?.news ?? []).map((n) => {
+              const displaySource =
+                (n.source || "").trim() || n.domain || "News";
+              const href = n.finalUrl || n.url;
+
+              return (
+                <a
+                  key={href + n.title}
+                  href={href}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="group flex items-center justify-between gap-3 rounded-xl border border-neutral-800 bg-neutral-950/40 p-4
+                             transition hover:bg-neutral-900 hover:-translate-y-px hover:shadow-[0_10px_30px_rgba(0,0,0,.35)]
+                             active:scale-[0.99]"
+                >
+                  <div className="flex min-w-0 items-start gap-3">
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-neutral-100">
+                        {n.title}
+                      </div>
+                      <div className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs text-neutral-500">
+                        <span>{displaySource}</span>
+                        <span>•</span>
+                        <span>{formatJakarta(n.publishedAt)}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="shrink-0">
+                    <div className="grid h-10 w-10 place-items-center rounded-xl border border-neutral-800 bg-neutral-950/60 transition group-hover:bg-neutral-900">
+                      <span className="text-neutral-200 transition group-hover:translate-x-px">
+                        ↗
                       </span>
-                    )}
-                  </div>
-
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-neutral-100">
-                      {n.title}
-                    </div>
-                    <div className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs text-neutral-500">
-                      <span>{n.domain || n.source}</span>
-                      <span>•</span>
-                      <span>{formatJakarta(n.publishedAt)}</span>
                     </div>
                   </div>
-                </div>
-
-                <div className="shrink-0">
-                  <div className="grid h-10 w-10 place-items-center rounded-xl border border-neutral-800 bg-neutral-950/60 transition group-hover:-translate-y-px group-hover:bg-neutral-900">
-                    <span className="text-neutral-200 transition group-hover:translate-x-px">
-                      ↗
-                    </span>
-                  </div>
-                </div>
-              </a>
-            ))}
+                </a>
+              );
+            })}
 
             {(newsData?.news?.length ?? 0) === 0 && (
               <div className="text-sm text-neutral-500">
