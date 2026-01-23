@@ -4,13 +4,12 @@ export const runtime = "nodejs";
 
 type NewsItem = {
   title: string;
-  source: string;
-  url: string; // rss item url (google news)
-  finalUrl: string; // artikel asli
+  source: string; // dari <source> RSS (mis. Liputan6.com)
+  url: string; // link RSS Google
+  finalUrl: string; // artikel publisher (hasil resolve)
   publishedAt: number | null;
-  thumbnail: string | null; // og:image
-  favicon: string | null;
   domain: string | null;
+  favicon: string | null;
 };
 
 function decodeHtml(s: string) {
@@ -19,6 +18,7 @@ function decodeHtml(s: string) {
     .replace(/&amp;/g, "&")
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
+    .replace(/&apos;/g, "'")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">");
 }
@@ -37,18 +37,20 @@ function domainFromUrl(u: string) {
   }
 }
 
+/**
+ * Favicon tanpa google s2 (biar gak “bau google”)
+ * Fallback sederhana: /favicon.ico
+ */
 function faviconFromUrl(u: string) {
   try {
     const origin = new URL(u).origin;
-    return `https://www.google.com/s2/favicons?domain_url=${encodeURIComponent(
-      origin
-    )}&sz=64`;
+    return `${origin}/favicon.ico`;
   } catch {
     return null;
   }
 }
 
-// 🔥 hard deny (biar gak nyasar ke JS/ads/asset google)
+// block host “sampah” / non-article / spesifikasi XML (w3)
 const BAD_HOST_PARTS = [
   "news.google.com",
   "google.com",
@@ -60,6 +62,8 @@ const BAD_HOST_PARTS = [
   "pagead2.googlesyndication.com",
   "adservice.google.com",
   "youtube.com",
+  "w3.org",
+  "schema.org",
 ];
 
 const BAD_PATH_PARTS = [
@@ -87,11 +91,12 @@ function isBadUrl(u: string) {
     const host = x.hostname.replace(/^www\./, "").toLowerCase();
     const path = (x.pathname || "").toLowerCase();
 
+    if (!/^https?:$/.test(x.protocol)) return true;
     if (BAD_HOST_PARTS.some((p) => host.includes(p))) return true;
     if (BAD_PATH_PARTS.some((p) => path.includes(p))) return true;
     if (BAD_EXT.some((e) => path.endsWith(e))) return true;
 
-    // block image direct juga (kadang ke-capture dari html google)
+    // block direct image
     if (/\.(png|jpe?g|webp|gif)(\?|#|$)/i.test(u)) return true;
 
     return false;
@@ -125,67 +130,78 @@ async function fetchWithTimeout(
   }
 }
 
-// validasi: harus HTML (artikel), bukan JS/asset
-async function validateArticleUrl(u: string) {
-  if (!u || isBadUrl(u)) return false;
-
-  try {
-    const r = await fetchWithTimeout(u, { method: "GET" }, 7000);
-    const ct = (r.headers.get("content-type") || "").toLowerCase();
-    if (!r.ok) return false;
-
-    // harus HTML
-    if (!ct.includes("text/html")) return false;
-
-    // jangan balik lagi ke google host
-    const final = r.url || u;
-    if (isBadUrl(final)) return false;
-
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function extractOutboundCandidates(html: string) {
+/**
+ * ✅ Extract khusus publisher URL dari HTML Google News
+ * - ambil `data-n-au="https://publisher.com/..."`
+ * - ambil google redirect `.../url?url=REAL`
+ * - ambil param `?url=REAL`
+ * - ambil <a href="https://publisher...">
+ *
+ * ❌ sengaja TIDAK ambil “raw https anywhere” biar gak nyasar ke w3/xlink/dll
+ */
+function extractPublisherCandidates(html: string) {
   const urls = new Set<string>();
 
-  // data-n-au="https://site.com/...."
   for (const m of html.matchAll(/data-n-au="([^"]+)"/gi)) {
     const u = decodeHtml(m[1]);
     if (u.startsWith("http")) urls.add(u);
   }
 
-  // canonical
-  for (const m of html.matchAll(/rel="canonical"[^>]*href="([^"]+)"/gi)) {
-    const u = decodeHtml(m[1]);
-    if (u.startsWith("http")) urls.add(u);
-  }
-
-  // google redirect url=REAL
   for (const m of html.matchAll(
     /https:\/\/www\.google\.com\/url\?url=([^"&]+)/gi
   )) {
-    urls.add(decodeURIComponent(m[1]));
-  }
-  for (const m of html.matchAll(/[?&]url=([^"&]+)/gi)) {
-    const cand = decodeURIComponent(m[1]);
-    if (cand.startsWith("http")) urls.add(cand);
+    try {
+      urls.add(decodeURIComponent(m[1]));
+    } catch {}
   }
 
-  // href https
-  for (const m of html.matchAll(/href="(https?:\/\/[^"]+)"/gi)) {
+  for (const m of html.matchAll(/[?&]url=([^"&]+)/gi)) {
+    try {
+      const cand = decodeURIComponent(m[1]);
+      if (cand.startsWith("http")) urls.add(cand);
+    } catch {}
+  }
+
+  for (const m of html.matchAll(/<a[^>]+href="(https?:\/\/[^"]+)"/gi)) {
     const u = decodeHtml(m[1]);
     urls.add(u);
   }
 
-  // raw https
-  for (const m of html.matchAll(/https?:\/\/[^\s"'<>]+/g)) {
-    urls.add(m[0]);
-  }
+  // filter + buang yang jelek
+  return Array.from(urls)
+    .filter((u) => u.startsWith("http") && !isBadUrl(u))
+    .slice(0, 80);
+}
 
-  // filter trash
-  return Array.from(urls).filter((u) => u.startsWith("http") && !isBadUrl(u));
+/**
+ * scoring sederhana:
+ * - prefer .id / .co.id
+ * - prefer path lebih panjang (biasanya artikel)
+ * - penalti utm
+ */
+function pickBestCandidate(urls: string[]) {
+  let best = "";
+  let bestScore = -999;
+
+  for (const u of urls) {
+    let score = 0;
+    try {
+      const x = new URL(u);
+      const host = x.hostname.replace(/^www\./, "");
+      if (host.endsWith(".co.id")) score += 12;
+      else if (host.endsWith(".id")) score += 10;
+
+      score += Math.min(10, Math.floor((x.pathname?.length || 0) / 12));
+      if (u.includes("utm_")) score -= 2;
+      if (u.includes("amp")) score -= 1;
+    } catch {}
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = u;
+    }
+  }
+  return best || "";
 }
 
 async function resolveFinalUrlFromGoogleNews(googleUrl: string) {
@@ -193,34 +209,13 @@ async function resolveFinalUrlFromGoogleNews(googleUrl: string) {
     const r = await fetchWithTimeout(googleUrl, { method: "GET" }, 8000);
     const html = await r.text();
 
-    const candidates = extractOutboundCandidates(html);
+    const cands = extractPublisherCandidates(html);
+    const best = pickBestCandidate(cands);
 
-    // urutin: domain .id dulu + path panjang (lebih kemungkinan artikel)
-    const scored = candidates
-      .map((u) => {
-        let score = 0;
-        try {
-          const x = new URL(u);
-          const host = x.hostname.replace(/^www\./, "");
-          if (host.endsWith(".co.id")) score += 12;
-          else if (host.endsWith(".id")) score += 10;
-          score += Math.min(10, Math.floor((x.pathname?.length || 0) / 10));
-          if (u.includes("utm_")) score -= 2;
-        } catch {}
-        return { u, score };
-      })
-      .sort((a, b) => b.score - a.score)
-      .map((x) => x.u);
+    // ✅ kalau ketemu publisher, pakai itu
+    if (best) return best;
 
-    // cari yang benar-benar HTML artikel
-    for (const u of scored) {
-      if (await validateArticleUrl(u)) return u;
-    }
-
-    // fallback terakhir: url hasil redirect
-    const final = r.url || googleUrl;
-    if (!isBadUrl(final) && (await validateArticleUrl(final))) return final;
-
+    // fallback: tetap googleUrl (tapi harusnya jarang setelah fix ini)
     return googleUrl;
   } catch {
     return googleUrl;
@@ -233,71 +228,16 @@ async function resolveFinalUrlSmart(url: string) {
     if (u.hostname.includes("news.google.com")) {
       return await resolveFinalUrlFromGoogleNews(url);
     }
-
-    // normal link
-    const ok = await validateArticleUrl(url);
-    if (ok) return url;
+    // kalau bukan google news, biarin
     return url;
   } catch {
     return url;
-  }
-}
-
-function extractOgImage(html: string) {
-  const patterns = [
-    /property=["']og:image["'][^>]*content=["']([^"']+)["']/i,
-    /content=["']([^"']+)["'][^>]*property=["']og:image["']/i,
-    /name=["']twitter:image["'][^>]*content=["']([^"']+)["']/i,
-    /content=["']([^"']+)["'][^>]*name=["']twitter:image["']/i,
-    /property=["']og:image:secure_url["'][^>]*content=["']([^"']+)["']/i,
-  ];
-  for (const p of patterns) {
-    const m = html.match(p);
-    if (m?.[1]) return m[1];
-  }
-  return null;
-}
-
-function normalizeImageUrl(img: string, baseUrl: string) {
-  try {
-    if (img.startsWith("//")) return "https:" + img;
-    if (img.startsWith("/")) {
-      const u = new URL(baseUrl);
-      return u.origin + img;
-    }
-    new URL(img);
-    return img;
-  } catch {
-    return null;
-  }
-}
-
-async function fetchOgImage(finalUrl: string) {
-  try {
-    const r = await fetchWithTimeout(finalUrl, { method: "GET" }, 8000);
-    const ct = (r.headers.get("content-type") || "").toLowerCase();
-    if (!r.ok || !ct.includes("text/html")) return null;
-
-    const html = await r.text();
-    const og = extractOgImage(html);
-    if (!og) return null;
-    const normalized = normalizeImageUrl(og, finalUrl);
-    // jangan googleusercontent
-    if (!normalized || isBadUrl(normalized)) return null;
-    return normalized;
-  } catch {
-    return null;
   }
 }
 
 const metaCache = new Map<
   string,
-  {
-    finalUrl: string;
-    thumbnail: string | null;
-    domain: string | null;
-    favicon: string | null;
-  }
+  { finalUrl: string; domain: string | null; favicon: string | null }
 >();
 
 async function withLimit<T>(
@@ -319,7 +259,7 @@ async function withLimit<T>(
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
-  const q = (searchParams.get("q") || "saham indonesia bursa idx").trim();
+  const q = (searchParams.get("q") || "IHSG IDX saham indonesia").trim();
 
   const page = Math.max(1, Number(searchParams.get("page") || "1"));
   const pageSize = Math.min(
@@ -330,9 +270,11 @@ export async function GET(req: Request) {
   const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(
     q
   )}&hl=id&gl=ID&ceid=ID:id`;
+
   const rssRes = await fetchWithTimeout(rssUrl, { method: "GET" }, 8000);
-  if (!rssRes.ok)
+  if (!rssRes.ok) {
     return NextResponse.json({ query: q, page, pageSize, total: 0, news: [] });
+  }
 
   const xml = await rssRes.text();
   const blocks: string[] = [];
@@ -342,7 +284,7 @@ export async function GET(req: Request) {
 
   const parsed: NewsItem[] = blocks.map((block) => {
     const title = pickTag(block, "title");
-    const link = pickTag(block, "link");
+    const link = pickTag(block, "link"); // biasanya news.google.com/rss/articles/...
     const pubDate = pickTag(block, "pubDate");
     const source = pickTag(block, "source") || "News";
     const publishedAt = pubDate ? Date.parse(pubDate) : null;
@@ -355,9 +297,8 @@ export async function GET(req: Request) {
       publishedAt: Number.isFinite(publishedAt as any)
         ? (publishedAt as number)
         : null,
-      thumbnail: null,
-      domain: domainFromUrl(link),
-      favicon: faviconFromUrl(link),
+      domain: null,
+      favicon: null,
     };
   });
 
@@ -367,11 +308,11 @@ export async function GET(req: Request) {
   const start = (page - 1) * pageSize;
   const pageItems = parsed.slice(start, start + pageSize);
 
-  await withLimit(pageItems, 3, async (it) => {
+  // resolve finalUrl secukupnya (tanpa og:image biar gak drama)
+  await withLimit(pageItems, 4, async (it) => {
     const cached = metaCache.get(it.url);
     if (cached) {
       it.finalUrl = cached.finalUrl;
-      it.thumbnail = cached.thumbnail;
       it.domain = cached.domain;
       it.favicon = cached.favicon;
       return;
@@ -380,14 +321,12 @@ export async function GET(req: Request) {
     const finalUrl = await resolveFinalUrlSmart(it.url);
     const domain = domainFromUrl(finalUrl);
     const favicon = faviconFromUrl(finalUrl);
-    const thumbnail = await fetchOgImage(finalUrl);
 
     it.finalUrl = finalUrl;
     it.domain = domain;
     it.favicon = favicon;
-    it.thumbnail = thumbnail;
 
-    metaCache.set(it.url, { finalUrl, thumbnail, domain, favicon });
+    metaCache.set(it.url, { finalUrl, domain, favicon });
   });
 
   return NextResponse.json({
