@@ -1,108 +1,15 @@
 import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 type Item = {
-  symbol: string; // "BBCA.JK"
-  display: string; // "BBCA"
+  symbol: string;
+  display: string;
   price: number | null;
   changePct: number | null;
 };
-
-declare global {
-  // eslint-disable-next-line no-var
-  var __yahooSession: { at: number; cookie: string; crumb: string } | undefined;
-}
-
-const SESSION_TTL = 6 * 60 * 60 * 1000;
-
-function splitSetCookieHeader(v: string) {
-  return v
-    .split(/,(?=[^;,=\s]+=[^;,]+)/g)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-
-function cookiesFromHeaders(headers: Headers) {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const anyHeaders = headers as any;
-  let setCookies: string[] = [];
-
-  if (typeof anyHeaders.getSetCookie === "function") {
-    try {
-      const arr = anyHeaders.getSetCookie();
-      if (Array.isArray(arr)) setCookies = arr;
-    } catch {}
-  }
-
-  if (!setCookies.length) {
-    const sc = headers.get("set-cookie");
-    if (sc) setCookies = splitSetCookieHeader(sc);
-  }
-
-  const pairs = setCookies.map((c) => c.split(";")[0]?.trim()).filter(Boolean);
-  const map = new Map<string, string>();
-  for (const p of pairs) {
-    const eq = p.indexOf("=");
-    if (eq > 0) map.set(p.slice(0, eq), p);
-  }
-  return Array.from(map.values()).join("; ");
-}
-
-async function fetchText(url: string, headers?: Record<string, string>) {
-  const res = await fetch(url, {
-    headers: {
-      "user-agent": "Mozilla/5.0",
-      "accept-language": "en-US,en;q=0.9,id;q=0.8",
-      referer: "https://finance.yahoo.com/",
-      ...(headers ?? {}),
-    },
-    cache: "no-store",
-  });
-  const text = await res.text();
-  return { ok: res.ok, status: res.status, text, headers: res.headers };
-}
-
-async function fetchJson(url: string, headers?: Record<string, string>) {
-  const res = await fetch(url, {
-    headers: {
-      "user-agent": "Mozilla/5.0",
-      accept: "application/json",
-      "accept-language": "en-US,en;q=0.9,id;q=0.8",
-      referer: "https://finance.yahoo.com/",
-      ...(headers ?? {}),
-    },
-    cache: "no-store",
-  });
-  const json = await res.json().catch(() => null);
-  return { ok: res.ok, status: res.status, json };
-}
-
-async function getSession() {
-  const now = Date.now();
-  const cached = globalThis.__yahooSession;
-  if (cached && now - cached.at < SESSION_TTL) return cached;
-
-  // landing to get cookie
-  const landing = await fetchText(
-    "https://finance.yahoo.com/quote/AAPL?p=AAPL"
-  );
-  const cookie = cookiesFromHeaders(landing.headers);
-
-  // crumb
-  const crumbRes = await fetchText(
-    "https://query1.finance.yahoo.com/v1/test/getcrumb",
-    cookie ? { cookie } : undefined
-  );
-  const crumb = (crumbRes.text ?? "").trim();
-
-  if (cookie && crumb) {
-    globalThis.__yahooSession = { at: now, cookie, crumb };
-    return globalThis.__yahooSession;
-  }
-
-  return { at: now, cookie: "", crumb: "" };
-}
 
 const SYMBOLS = [
   "^JKSE",
@@ -122,6 +29,7 @@ const SYMBOLS = [
   "PGAS.JK",
   "PTBA.JK",
   "EXCL.JK",
+  "BUMI.JK",
 ];
 
 function displayOf(sym: string) {
@@ -129,39 +37,110 @@ function displayOf(sym: string) {
   return sym.replace(".JK", "");
 }
 
-export async function GET() {
-  const sess = await getSession();
+let cache: { at: number; items: Item[] } | null = null;
+const CACHE_MS = 5000;
 
-  // kalau session gagal, fallback minimal
-  if (!sess.cookie || !sess.crumb) {
-    return NextResponse.json({ asOf: Date.now(), items: [] });
+async function fetchChartQuick(symbol: string) {
+  const url = new URL(
+    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
+      symbol
+    )}`
+  );
+  url.searchParams.set("range", "1d");
+  url.searchParams.set("interval", "1m");
+
+  const res = await fetch(url.toString(), {
+    headers: {
+      "user-agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36",
+      accept: "application/json",
+      "accept-language": "id-ID,id;q=0.9,en;q=0.7",
+      referer: "https://finance.yahoo.com/",
+    },
+    cache: "no-store",
+  });
+
+  if (!res.ok) throw new Error(`chart ${symbol} ${res.status}`);
+
+  const json = await res.json();
+  const r = json?.chart?.result?.[0];
+  const meta = r?.meta ?? {};
+
+  const price =
+    typeof meta?.regularMarketPrice === "number"
+      ? meta.regularMarketPrice
+      : null;
+
+  const prevClose =
+    typeof meta?.previousClose === "number"
+      ? meta.previousClose
+      : typeof meta?.chartPreviousClose === "number"
+      ? meta.chartPreviousClose
+      : null;
+
+  const changePct =
+    price != null && prevClose != null && prevClose !== 0
+      ? ((price - prevClose) / prevClose) * 100
+      : null;
+
+  return { price, changePct };
+}
+
+async function withLimit<T, R>(
+  items: T[],
+  limit: number,
+  fn: (x: T) => Promise<R>
+) {
+  const out: R[] = [];
+  let i = 0;
+  const workers = new Array(Math.min(limit, items.length))
+    .fill(0)
+    .map(async () => {
+      while (i < items.length) {
+        const idx = i++;
+        out[idx] = await fn(items[idx]);
+      }
+    });
+  await Promise.all(workers);
+  return out;
+}
+
+export async function GET() {
+  const now = Date.now();
+  if (cache && now - cache.at < CACHE_MS) {
+    return NextResponse.json({
+      asOf: cache.at,
+      items: cache.items,
+      cached: true,
+    });
   }
 
-  const url = new URL("https://query1.finance.yahoo.com/v7/finance/quote");
-  url.searchParams.set("symbols", SYMBOLS.join(","));
-  url.searchParams.set("crumb", sess.crumb);
+  const results = await withLimit(SYMBOLS, 5, async (sym) => {
+    try {
+      const d = await fetchChartQuick(sym);
+      return {
+        symbol: sym,
+        display: displayOf(sym),
+        price: d.price,
+        changePct: d.changePct,
+      } satisfies Item;
+    } catch {
+      return {
+        symbol: sym,
+        display: displayOf(sym),
+        price: null,
+        changePct: null,
+      } satisfies Item;
+    }
+  });
 
-  const r = await fetchJson(url.toString(), { cookie: sess.cookie });
-  const arr = r.json?.quoteResponse?.result ?? [];
+  // sort by abs changePct biar rame (null = paling bawah)
+  results.sort((a, b) => {
+    const A = a.changePct == null ? -1 : Math.abs(a.changePct);
+    const B = b.changePct == null ? -1 : Math.abs(b.changePct);
+    return B - A;
+  });
 
-  const items: Item[] = arr.map((x: any) => ({
-    symbol: x?.symbol ?? "",
-    display: displayOf(x?.symbol ?? ""),
-    price:
-      typeof x?.regularMarketPrice === "number" ? x.regularMarketPrice : null,
-    changePct:
-      typeof x?.regularMarketChangePercent === "number"
-        ? x.regularMarketChangePercent
-        : null,
-  }));
-
-  // buang kosong
-  const cleaned = items.filter((x) => x.display);
-
-  // sort by abs changePct (biar rame)
-  cleaned.sort(
-    (a, b) => Math.abs(b.changePct ?? 0) - Math.abs(a.changePct ?? 0)
-  );
-
-  return NextResponse.json({ asOf: Date.now(), items: cleaned });
+  cache = { at: now, items: results };
+  return NextResponse.json({ asOf: now, items: results, cached: false });
 }
