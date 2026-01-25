@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import useSWR from "swr";
 import { formatNumber } from "@/app/lib/number";
 
@@ -76,8 +76,17 @@ function Pill({ it, loading }: { it: Item; loading: boolean }) {
 }
 
 export default function MarketTicker() {
-  // ✅ instant render: pake cached dulu kalau ada
-  const [seed] = useState<Item[] | null>(() => getCached());
+  // ✅ hydration-safe: initial seed selalu null (SSR & first client render sama)
+  const [seed, setSeed] = useState<Item[] | null>(null);
+
+  useEffect(() => {
+    setSeed(getCached());
+  }, []);
+
+  // bikin fallbackData stabil (hindari Date.now() di sini)
+  const fallbackData = useMemo(() => {
+    return seed ? { asOf: 0, items: seed } : undefined;
+  }, [seed]);
 
   const { data } = useSWR<{ asOf: number; items: Item[] }>(
     "/api/yahoo/ticker",
@@ -87,9 +96,8 @@ export default function MarketTicker() {
       dedupingInterval: 3000,
       revalidateOnFocus: true,
       keepPreviousData: true,
-      fallbackData: seed ? { asOf: Date.now(), items: seed } : undefined,
+      fallbackData,
       onSuccess: (d) => {
-        // simpan kalau ada angka beneran (biar pas refresh langsung berwarna)
         const ok = (d?.items ?? []).some(
           (x) => typeof x.price === "number" && typeof x.changePct === "number"
         );
@@ -100,17 +108,17 @@ export default function MarketTicker() {
 
   const items = (data?.items?.length ? data.items : []) as Item[];
 
-  // ✅ loading kalau belum punya data valid sama sekali
-  const loading =
-    !items.length ||
-    !items.some(
+  const hasValid =
+    items.length > 0 &&
+    items.some(
       (x) => typeof x.price === "number" && typeof x.changePct === "number"
     );
 
-  // kalau loading dan gak ada cached → bikin skeleton list
+  // ✅ skeleton hanya kalau beneran belum ada seed (biar “instant cached” setelah mount)
+  const showSkeleton = !seed && !hasValid;
+
   const renderItems: Item[] = useMemo(() => {
-    if (!loading) return items.slice(0, 14);
-    // skeleton placeholders (display doang biar gak kosong)
+    if (!showSkeleton) return items.slice(0, 14);
     return [
       { symbol: "^JKSE", display: "IHSG", price: null, changePct: null },
       { symbol: "BBCA.JK", display: "BBCA", price: null, changePct: null },
@@ -118,7 +126,7 @@ export default function MarketTicker() {
       { symbol: "BMRI.JK", display: "BMRI", price: null, changePct: null },
       { symbol: "TLKM.JK", display: "TLKM", price: null, changePct: null },
     ];
-  }, [items, loading]);
+  }, [items, showSkeleton]);
 
   const track = useMemo(() => {
     const base = renderItems.slice(0, 14);
@@ -127,7 +135,6 @@ export default function MarketTicker() {
 
   return (
     <div className="relative left-1/2 right-1/2 -mx-[50vw] w-screen overflow-hidden border-y border-neutral-800 bg-neutral-950/60">
-      {/* ✅ CSS embedded biar konsisten local/vercel */}
       <style>{`
         .marquee { overflow: hidden; width: 100%; }
         .marquee__track {
@@ -154,11 +161,7 @@ export default function MarketTicker() {
       <div className="marquee py-2">
         <div className="marquee__track">
           {track.map((it, idx) => (
-            <Pill
-              key={`${it.symbol}_${idx}`}
-              it={it}
-              loading={loading && !seed}
-            />
+            <Pill key={`${it.symbol}_${idx}`} it={it} loading={showSkeleton} />
           ))}
         </div>
       </div>

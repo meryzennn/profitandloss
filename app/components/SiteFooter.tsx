@@ -104,8 +104,6 @@ export default function SiteFooter() {
         <div className="flex flex-col gap-10 md:flex-row md:items-center md:justify-between">
           <div className="space-y-4 text-center md:text-left">
             <div className="flex items-center justify-center md:justify-start gap-3">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-
               <div className="flex flex-col leading-tight">
                 <span className="text-lg font-semibold tracking-tight text-neutral-100">
                   ZenPnL
@@ -114,9 +112,9 @@ export default function SiteFooter() {
             </div>
 
             <p className="mx-auto max-w-md text-sm text-neutral-400 leading-relaxed md:mx-0">
-              Tools simpel untuk lihat chart, hitung PnL, dan baca berita.{" "}
+              Simple tools for charting, PnL tracking, and market news.{" "}
               <span className="italic text-neutral-500">
-                Bukan financial advice.
+                Not financial advice.
               </span>
             </p>
 
@@ -173,7 +171,7 @@ export default function SiteFooter() {
             </div>
 
             <p className="text-xs text-neutral-500 flex items-center gap-1">
-              © 2026 ZenPnL • Built with Next.js by{" "}
+              © {new Date().getFullYear()} ZenPnL • Built with Next.js by{" "}
               <a
                 href="https://0x5zen.vercel.app/"
                 target="_blank"

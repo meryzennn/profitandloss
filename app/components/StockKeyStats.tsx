@@ -105,7 +105,6 @@ function fmtInt(n: number | null) {
   return formatNumber(n, 0);
 }
 function fmtSize(n: number | null) {
-  // FIX: size 0 = unknown
   if (n == null || n <= 0) return "--";
   return formatNumber(n, 0);
 }
@@ -143,15 +142,13 @@ export default function StockKeyStats({
   const marketState = quote?.marketState ?? null;
   const { marketLabel, marketDot } = useMemo(() => {
     if (marketState === "REGULAR")
-      return { marketLabel: "Market buka", marketDot: "bg-emerald-400" };
+      return { marketLabel: "Market Open", marketDot: "bg-emerald-400" };
     if (marketState === "CLOSED")
-      return { marketLabel: "Market tutup", marketDot: "bg-neutral-500" };
+      return { marketLabel: "Market Closed", marketDot: "bg-neutral-500" };
     if (!marketState)
       return { marketLabel: "Market", marketDot: "bg-neutral-500" };
     return { marketLabel: `Market: ${marketState}`, marketDot: "bg-amber-400" };
   }, [marketState]);
-
-  const currency = isIndex ? null : quote?.currency ?? "IDR";
 
   const last = candles.length ? candles[candles.length - 1] : null;
   const prev = candles.length >= 2 ? candles[candles.length - 2] : null;
@@ -179,7 +176,6 @@ export default function StockKeyStats({
   const volume = quote?.volume ?? null;
   const avgVol = quote?.avgVolume ?? null;
 
-  // change vs prevClose
   const change = useMemo(() => {
     const p = quote?.price;
     if (p == null || previousClose == null) return null;
@@ -234,7 +230,6 @@ export default function StockKeyStats({
 
   return (
     <aside
-      // beatPulse dipakai cuma buat retrigger class animasi tiap 5 detik
       key={`${selected.symbol}_${beatPulse ?? 0}`}
       className="w-full rounded-2xl border border-neutral-800 bg-neutral-950/40 p-4 shadow-sm backdrop-blur"
     >
@@ -257,11 +252,7 @@ export default function StockKeyStats({
           <div className="flex items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-950/60 px-3 py-2">
             <span className={`h-2 w-2 rounded-full ${marketDot}`} />
             <span className="text-xs text-neutral-200">{marketLabel}</span>
-            {currency && (
-              <span className="ml-2 rounded-md border border-neutral-800 bg-neutral-950 px-2 py-0.5 text-[11px] text-neutral-300">
-                {currency}
-              </span>
-            )}
+            {/* currency badge DIHILANGIN sesuai request */}
           </div>
 
           {change != null && changePct != null ? (
