@@ -41,8 +41,7 @@ export default function CookieBanner() {
             <span className="font-semibold text-neutral-100">
               We use cookies
             </span>{" "}
-            untuk menyimpan preferensi dan bantu pengalaman penggunaan. Lihat
-            detail di{" "}
+            to improve your experience and store preferences. Read more in{" "}
             <Link
               href="/privacy"
               className="text-sky-300 hover:underline underline-offset-4"

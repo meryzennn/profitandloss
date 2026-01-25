@@ -7,14 +7,20 @@ export default function TermsPage() {
         Terms of Service
       </h1>
       <p className="mt-2 text-sm text-neutral-400">
-        Terakhir diperbarui: {new Date().toLocaleDateString("id-ID")}
+        Last updated:{" "}
+        {new Date().toLocaleDateString("en-US", {
+          year: "numeric",
+          month: "long",
+          day: "numeric",
+        })}
       </p>
 
       <div className="mt-8 space-y-6 text-sm text-neutral-300 leading-relaxed">
         <p>
-          ZenPnL disediakan “as-is” untuk tujuan informasi dan edukasi.{" "}
+          ZenPnL is provided "as-is" for informational and educational purposes
+          only.{" "}
           <span className="italic text-neutral-400">
-            Bukan financial advice.
+            This is not financial advice.
           </span>
         </p>
 
@@ -23,9 +29,9 @@ export default function TermsPage() {
             No Investment Advice
           </h2>
           <p>
-            Informasi yang ditampilkan dapat terlambat, tidak lengkap, atau
-            berbeda dari sumber lain. Keputusan investasi sepenuhnya tanggung
-            jawab pengguna.
+            The information displayed may be delayed, incomplete, or differ from
+            other sources. Investment decisions are the sole responsibility of
+            the user.
           </p>
         </div>
 
@@ -34,15 +40,16 @@ export default function TermsPage() {
             Availability
           </h2>
           <p>
-            Kami tidak menjamin layanan selalu tersedia. API pihak ketiga dapat
-            berubah/limit dan menyebabkan data tidak muncul.
+            We do not guarantee that the service will be available at all times.
+            Third-party APIs may change or impose limits, which could result in
+            data unavailability.
           </p>
         </div>
 
         <div className="space-y-2">
           <h2 className="text-lg font-semibold text-neutral-100">Contact</h2>
           <p>
-            Kontak:{" "}
+            Contact:{" "}
             <a
               className="text-sky-300 hover:underline"
               href="mailto:me.ryzennn@gmail.com"
