@@ -142,9 +142,9 @@ export default function StockKeyStats({
   const marketState = quote?.marketState ?? null;
   const { marketLabel, marketDot } = useMemo(() => {
     if (marketState === "REGULAR")
-      return { marketLabel: "Market buka", marketDot: "bg-emerald-400" };
+      return { marketLabel: "Market Open", marketDot: "bg-emerald-400" };
     if (marketState === "CLOSED")
-      return { marketLabel: "Market tutup", marketDot: "bg-neutral-500" };
+      return { marketLabel: "Market Closed", marketDot: "bg-neutral-500" };
     if (!marketState)
       return { marketLabel: "Market", marketDot: "bg-neutral-500" };
     return { marketLabel: `Market: ${marketState}`, marketDot: "bg-amber-400" };
