@@ -2,11 +2,15 @@ import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
 
+// ✅ penting: paksa route handler selalu dinamis (ga jadi static/cached)
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 type NewsItem = {
   title: string;
-  source: string; // dari <source> RSS (mis. Liputan6.com)
-  url: string; // link RSS Google
-  finalUrl: string; // artikel publisher (hasil resolve)
+  source: string;
+  url: string;
+  finalUrl: string;
   publishedAt: number | null;
   domain: string | null;
   favicon: string | null;
@@ -37,10 +41,6 @@ function domainFromUrl(u: string) {
   }
 }
 
-/**
- * Favicon tanpa google s2 (biar gak “bau google”)
- * Fallback sederhana: /favicon.ico
- */
 function faviconFromUrl(u: string) {
   try {
     const origin = new URL(u).origin;
@@ -50,7 +50,6 @@ function faviconFromUrl(u: string) {
   }
 }
 
-// block host “sampah” / non-article / spesifikasi XML (w3)
 const BAD_HOST_PARTS = [
   "news.google.com",
   "google.com",
@@ -95,8 +94,6 @@ function isBadUrl(u: string) {
     if (BAD_HOST_PARTS.some((p) => host.includes(p))) return true;
     if (BAD_PATH_PARTS.some((p) => path.includes(p))) return true;
     if (BAD_EXT.some((e) => path.endsWith(e))) return true;
-
-    // block direct image
     if (/\.(png|jpe?g|webp|gif)(\?|#|$)/i.test(u)) return true;
 
     return false;
@@ -119,6 +116,8 @@ async function fetchWithTimeout(
       headers: {
         "user-agent": "Mozilla/5.0",
         "accept-language": "id-ID,id;q=0.9,en;q=0.7",
+        accept:
+          "application/rss+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.7",
         ...(init.headers || {}),
       },
       cache: "no-store",
@@ -130,15 +129,6 @@ async function fetchWithTimeout(
   }
 }
 
-/**
- * ✅ Extract khusus publisher URL dari HTML Google News
- * - ambil `data-n-au="https://publisher.com/..."`
- * - ambil google redirect `.../url?url=REAL`
- * - ambil param `?url=REAL`
- * - ambil <a href="https://publisher...">
- *
- * ❌ sengaja TIDAK ambil “raw https anywhere” biar gak nyasar ke w3/xlink/dll
- */
 function extractPublisherCandidates(html: string) {
   const urls = new Set<string>();
 
@@ -167,18 +157,11 @@ function extractPublisherCandidates(html: string) {
     urls.add(u);
   }
 
-  // filter + buang yang jelek
   return Array.from(urls)
     .filter((u) => u.startsWith("http") && !isBadUrl(u))
     .slice(0, 80);
 }
 
-/**
- * scoring sederhana:
- * - prefer .id / .co.id
- * - prefer path lebih panjang (biasanya artikel)
- * - penalti utm
- */
 function pickBestCandidate(urls: string[]) {
   let best = "";
   let bestScore = -999;
@@ -212,11 +195,7 @@ async function resolveFinalUrlFromGoogleNews(googleUrl: string) {
     const cands = extractPublisherCandidates(html);
     const best = pickBestCandidate(cands);
 
-    // ✅ kalau ketemu publisher, pakai itu
-    if (best) return best;
-
-    // fallback: tetap googleUrl (tapi harusnya jarang setelah fix ini)
-    return googleUrl;
+    return best || googleUrl;
   } catch {
     return googleUrl;
   }
@@ -228,7 +207,6 @@ async function resolveFinalUrlSmart(url: string) {
     if (u.hostname.includes("news.google.com")) {
       return await resolveFinalUrlFromGoogleNews(url);
     }
-    // kalau bukan google news, biarin
     return url;
   } catch {
     return url;
@@ -259,7 +237,13 @@ async function withLimit<T>(
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
-  const q = (searchParams.get("q") || "IHSG IDX saham indonesia").trim();
+
+  // ⚠️ kalau UI lu gak ngirim q, dia bakal pake default ini (mungkin hasilnya emang tua)
+  const rawQ = (searchParams.get("q") || "IHSG").trim();
+
+  // ✅ opsional: batasi ke berita fresh
+  // (Google News search operator; biasanya works di RSS juga)
+  const q = searchParams.get("fresh") === "0" ? rawQ : `${rawQ} when:7d`;
 
   const page = Math.max(1, Number(searchParams.get("page") || "1"));
   const pageSize = Math.min(
@@ -267,16 +251,30 @@ export async function GET(req: Request) {
     Math.max(1, Number(searchParams.get("pageSize") || "10"))
   );
 
-  const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(
-    q
-  )}&hl=id&gl=ID&ceid=ID:id`;
+  // ✅ cache-bust kecil biar gak ketabrak proxy cache upstream
+  const bust = Date.now();
+
+  const rssUrl =
+    `https://news.google.com/rss/search?q=${encodeURIComponent(q)}` +
+    `&hl=id&gl=ID&ceid=ID:id&_=${bust}`;
 
   const rssRes = await fetchWithTimeout(rssUrl, { method: "GET" }, 8000);
   if (!rssRes.ok) {
-    return NextResponse.json({ query: q, page, pageSize, total: 0, news: [] });
+    const res = NextResponse.json({
+      query: q,
+      page,
+      pageSize,
+      total: 0,
+      news: [],
+    });
+    res.headers.set("Cache-Control", "no-store, max-age=0, must-revalidate");
+    res.headers.set("CDN-Cache-Control", "no-store");
+    res.headers.set("Vercel-CDN-Cache-Control", "no-store");
+    return res;
   }
 
   const xml = await rssRes.text();
+
   const blocks: string[] = [];
   const re = /<item>([\s\S]*?)<\/item>/gi;
   let m: RegExpExecArray | null;
@@ -284,7 +282,7 @@ export async function GET(req: Request) {
 
   const parsed: NewsItem[] = blocks.map((block) => {
     const title = pickTag(block, "title");
-    const link = pickTag(block, "link"); // biasanya news.google.com/rss/articles/...
+    const link = pickTag(block, "link");
     const pubDate = pickTag(block, "pubDate");
     const source = pickTag(block, "source") || "News";
     const publishedAt = pubDate ? Date.parse(pubDate) : null;
@@ -308,7 +306,6 @@ export async function GET(req: Request) {
   const start = (page - 1) * pageSize;
   const pageItems = parsed.slice(start, start + pageSize);
 
-  // resolve finalUrl secukupnya (tanpa og:image biar gak drama)
   await withLimit(pageItems, 4, async (it) => {
     const cached = metaCache.get(it.url);
     if (cached) {
@@ -329,11 +326,18 @@ export async function GET(req: Request) {
     metaCache.set(it.url, { finalUrl, domain, favicon });
   });
 
-  return NextResponse.json({
+  const res = NextResponse.json({
     query: q,
     page,
     pageSize,
     total,
     news: pageItems,
   });
+
+  // ✅ anti cache end-to-end
+  res.headers.set("Cache-Control", "no-store, max-age=0, must-revalidate");
+  res.headers.set("CDN-Cache-Control", "no-store");
+  res.headers.set("Vercel-CDN-Cache-Control", "no-store");
+
+  return res;
 }

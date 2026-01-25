@@ -423,7 +423,7 @@ export default function PnLDashboard() {
           </div>
 
           <p className="zen-subtitle mt-2 text-sm sm:text-base text-neutral-400">
-            Chart • Kalkulator PnL • News
+            Chart • PnL • News
           </p>
 
           <div className="zen-underline mt-3" aria-hidden />
